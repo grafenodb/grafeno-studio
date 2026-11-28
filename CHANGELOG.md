@@ -57,6 +57,9 @@ Storage and indexing, for engine 0.6.0's storage work.
   ones overflow.
 - **The client**: `@grafenodb/client` 0.4.0, whose methods for storage,
   migrations, compaction, indexing policies and aliases the Studio calls.
+- **Fixed**: Grafeno Desktop showed an engine's raw message ("is open in
+  another process …") instead of its own when a file was already open in
+  another window or the service, with engines from 0.5.1.
 
 ## 0.4.0 (2026-11-22)
 

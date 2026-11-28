@@ -275,7 +275,13 @@ impl Drop for LocalEngine {
 fn refusal(path: &Path, output: &[String]) -> String {
     let text = output.join("\n");
     let lower = text.to_ascii_lowercase();
-    if lower.contains("lock") || lower.contains("already open") || lower.contains("being used") {
+    // Engines from 0.5.1 say "is open in another process"; earlier ones
+    // passed the store's own "already open" through.
+    if lower.contains("lock")
+        || lower.contains("already open")
+        || lower.contains("being used")
+        || lower.contains("open in another process")
+    {
         format!(
             "{} is open in another program (the Grafeno service, or another window)",
             path.display()
@@ -586,6 +592,14 @@ mod tests {
             refusal(
                 path,
                 &["grafeno: Database already open. Cannot acquire lock.".into()]
+            )
+            .contains("open in another program")
+        );
+        assert!(
+            refusal(
+                path,
+                &["grafeno: /data/memory.redb is open in another process (another grafeno                    serve, mcp or shell, or the setup's service): only one process can open a                    database file."
+                    .into()]
             )
             .contains("open in another program")
         );

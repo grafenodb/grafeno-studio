@@ -11,15 +11,15 @@ Each version says which engines it works with. It speaks to engines only
 through their HTTP API, checks each one on connecting (`GET /v1/about`),
 and hides what an engine lacks.
 
-## Unreleased
+## 0.5.0 (2026-11-28)
 
-Storage and indexing, for the engine's storage work (after engine 0.5.3).
+Storage and indexing, for engine 0.6.0's storage work.
 
 - **Works with**: Grafeno engines of HTTP API version 1, from engine 0.1.0,
   as before. Engines report no capability for the storage routes, so the
   Studio asks for `GET /v1/storage` once on connecting: Storage, indexing
-  policies and aliases show only on engines that answer it (an engine
-  built after 0.5.3); vector indexes on `@embedding` need engine 0.5.3.
+  policies and aliases show only on engines that answer it (engine
+  0.6.0); vector indexes on `@embedding` need engine 0.5.3.
 - **Added**: a Storage view (owners): what the database takes on disk
   (the file, what is stored, free pages, space lost inside pages, each
   table largest first, each namespace's records on request), the work

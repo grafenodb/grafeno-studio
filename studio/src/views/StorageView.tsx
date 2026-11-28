@@ -6,7 +6,7 @@ import { Icon } from "../icons.tsx";
 import { PolicyEditor } from "../components/IndexingPolicyPanel.tsx";
 import {
   type Compaction,
-  type Encoding,
+  type StorageEncoding,
   type FulltextFormat,
   type IndexingPolicy,
   type LinkFormat,
@@ -14,16 +14,12 @@ import {
   type MigrationOptions,
   type PolicyForm,
   type StorageReport,
-  compactStorage,
   compactionSummary,
   compressionText,
   formToPolicy,
   formatBytes,
   largestTables,
-  migrateStorage,
   policyToForm,
-  storageMigrations,
-  storageReport,
   tableBytes,
 } from "../storage-api.ts";
 
@@ -52,7 +48,7 @@ export function StorageView() {
 
   const load = useCallback(async () => {
     try {
-      const [shown, recorded] = await Promise.all([storageReport(client, { namespaces: withNamespaces }), storageMigrations(client)]);
+      const [shown, recorded] = await Promise.all([client.storage({ namespaces: withNamespaces }), client.storageMigrations()]);
       setReport(shown);
       setMigrations([...recorded].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at), undefined, { numeric: true })));
       setError(null);
@@ -76,7 +72,7 @@ export function StorageView() {
     if (!ok) return;
     setBusy("compact");
     try {
-      const result = await compactStorage(client, { maximum });
+      const result = await client.compactStorage({ maximum });
       setCompacted(result);
       toast(`Compacted: ${compactionSummary(result)}.`, "ok");
       await load();
@@ -255,7 +251,8 @@ function CompactionFacts({ title, result }: { title: string; result: Compaction 
   );
 }
 
-function NamespaceUsageTable({ rows }: { rows: Record<string, unknown>[] }) {
+function NamespaceUsageTable({ rows: given }: { rows: object[] }) {
+  const rows = given as Record<string, unknown>[];
   const columns = [...new Set(rows.flatMap((row) => Object.keys(row)))];
   const value = (key: string, item: unknown) => {
     if (typeof item === "number") return key.endsWith("bytes") ? formatBytes(item) : item.toLocaleString();
@@ -277,7 +274,7 @@ function NamespaceUsageTable({ rows }: { rows: Record<string, unknown>[] }) {
 
 interface MigrationForm {
   namespaces: string[];
-  encoding: "" | Encoding;
+  encoding: "" | StorageEncoding;
   retrain: boolean;
   reindex: boolean;
   verify: boolean;
@@ -388,7 +385,7 @@ function MigrationsPanel({ migrations, namespaces, onDone }: { migrations: Migra
     }
     setBusy(resume ? `resume-${resume}` : dryRun ? "plan" : "run");
     try {
-      const result = await migrateStorage(client, built.options, resume ? { resume } : { dry_run: dryRun });
+      const result = resume ? await client.resumeStorageMigration(resume) : dryRun ? await client.planStorageMigration(built.options) : await client.runStorageMigration(built.options);
       if (dryRun) setPlan(result);
       else {
         setPlan(null);

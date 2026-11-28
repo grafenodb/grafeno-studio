@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { describeError, formatTime } from "../api.ts";
 import { useStudio } from "../context.ts";
 import { Icon } from "../icons.tsx";
-import { type Alias, aliases, dropAlias, setAlias } from "../storage-api.ts";
+import type { Alias } from "@grafenodb/client";
 
 /** Names that stand for one namespace each, moved to another in one commit. */
 export function AliasesPanel() {
@@ -15,7 +15,7 @@ export function AliasesPanel() {
 
   const load = useCallback(async () => {
     try {
-      setList(await aliases(client));
+      setList(await client.aliases());
     } catch (problem) {
       toast(describeError(problem), "error");
     }
@@ -34,7 +34,7 @@ export function AliasesPanel() {
     }
     setBusy(true);
     try {
-      const result = await setAlias(client, alias, to);
+      const result = await client.setAlias(alias, to);
       toast(result.previous ? `“${alias}” moved from “${result.previous}” to “${to}”.` : `“${alias}” now stands for “${to}”.`, "ok");
       setName("");
       await load();
@@ -48,7 +48,7 @@ export function AliasesPanel() {
   const remove = async (alias: Alias) => {
     if (!(await confirm({ title: `Drop the alias “${alias.name}”?`, message: `The namespace “${alias.namespace}” stays; requests through the alias stop working.`, confirm: "Drop alias", danger: true }))) return;
     try {
-      await dropAlias(client, alias.name);
+      await client.deleteAlias(alias.name);
       await load();
     } catch (problem) {
       toast(describeError(problem), "error");

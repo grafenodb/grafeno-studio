@@ -21,7 +21,7 @@ import { NamespaceForm } from "./components/NamespaceForm.tsx";
 import { type ConfirmOptions, type NewEdgeOptions, type NewNodeOptions, type Studio, StudioContext, useStudio } from "./context.ts";
 import { Icon, type IconName, Logo } from "./icons.tsx";
 import { Modal, useNodeSearch } from "./ui.tsx";
-import { capabilitiesOfVersion, createNamespace as createNamespaceWith, type IndexingPolicy, type Namespace, storageCapabilities } from "./storage-api.ts";
+import { capabilitiesOfVersion, type IndexingPolicy, type Namespace, storageCapabilities } from "./storage-api.ts";
 import { type DesktopSession, desktop, isDesktop } from "./desktop.ts";
 import { AdminView } from "./views/AdminView.tsx";
 import { AccessView } from "./views/AccessView.tsx";
@@ -769,9 +769,7 @@ export function App() {
   const createNamespace = useCallback(
     async (name: string, description?: string, indexing?: IndexingPolicy) => {
       if (!client) return;
-      const info: Namespace = indexing
-        ? await createNamespaceWith(client, name, { description, indexing })
-        : await client.createNamespace(name, description);
+      const info: Namespace = await client.createNamespace(name, indexing ? { description, indexing } : description);
       setNamespaces((list) => [...list, info].sort((a, b) => (a.name < b.name ? -1 : 1)));
       setNamespace(info.name);
       changed();

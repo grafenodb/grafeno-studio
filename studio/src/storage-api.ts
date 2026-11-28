@@ -1,208 +1,42 @@
-// The engine's storage and indexing routes (engine phases 1-13 of its
-// storage roadmap): what the database takes on disk, online compaction,
-// storage migrations, namespace indexing policies and aliases.
-//
-// The published client (`@grafenodb/client` 0.3.0) has no typed methods for
-// these routes yet, so they go through its generic `request`, all here: when
-// the client gains them, only this file changes.
+// Studio's side of the engine's storage and indexing work (after engine
+// 0.5.3): which of it an engine has, and how its reports and policies read
+// for people. The routes themselves are `@grafenodb/client` 0.4.0's methods
+// (`storage`, `compactStorage`, `storageMigrations`, `planStorageMigration`,
+// `runStorageMigration`, `resumeStorageMigration`, `createNamespace`,
+// `setIndexing`, `aliases`, `setAlias`, `deleteAlias`), called by the views.
 
-import type { Grafeno, NamespaceInfo } from "@grafenodb/client";
+import type {
+  Alias,
+  Compaction,
+  Grafeno,
+  IndexingMode,
+  IndexingPolicy,
+  IndexKind,
+  Migration,
+  MigrationOptions,
+  NamespaceInfo,
+  StorageEncoding,
+  StorageReport,
+  TableUsage,
+} from "@grafenodb/client";
 import { GrafenoError } from "@grafenodb/client";
 
-// ------------------------------------------------------------------ types
+export type { Alias, Compaction, IndexingMode, IndexingPolicy, IndexKind, Migration, MigrationOptions, StorageEncoding, StorageReport, TableUsage };
+export type FulltextFormat = NonNullable<MigrationOptions["fulltext"]>;
+export type LinkFormat = NonNullable<MigrationOptions["vector_links"]>;
 
-/** One redb table, as `GET /v1/storage` reports it. */
-export interface StorageTable {
-  name: string;
-  entries: number;
-  stored_bytes: number;
-  metadata_bytes: number;
-  fragmented_bytes: number;
-  leaf_pages: number;
-  branch_pages: number;
-  tree_height: number;
-}
-
-/** Work the storage could do, or a migration waiting. */
-export interface PendingWork {
-  /** `migration`, `indexing`, `train`, `compact` or `pack`. */
-  kind: string;
-  detail: string;
-  /** Bytes it would give back at most, when it is space. */
-  bytes?: number;
-}
-
-/** A compression dictionary trained for a namespace and kind of value. */
-export interface Dictionary {
-  id: number | string;
-  namespace: string;
-  kind: string;
-  bytes: number;
-  samples: number;
-  created_at: number | string;
-}
-
-/** What an online compaction did (`POST /v1/storage/compact`). */
-export interface Compaction {
-  before: number | null;
-  after: number | null;
-  passes: number;
-  finished: boolean;
-  longest_pass_ms: number;
-  millis: number;
-  stopped?: string;
-}
-
-/** Each namespace's records, with `?namespaces=true`. */
-export interface NamespaceUsage {
-  namespace?: string;
-  name?: string;
-  [key: string]: unknown;
-}
-
-/** `GET /v1/storage` (owners). */
-export interface StorageReport {
-  layout: number;
-  page_size: number;
-  tables: StorageTable[];
-  stored_bytes: number;
-  metadata_bytes: number;
-  fragmented_bytes: number;
-  allocated_bytes: number;
-  file_bytes: number | null;
-  free_bytes: number;
-  namespaces?: NamespaceUsage[];
-  pending: PendingWork[];
-  /** `auto` or `off`; later engines may report an object. */
-  compression: unknown;
-  dictionaries: Dictionary[];
-  /** When the last online compaction of the server's process ended, and what it did. */
-  last_compaction?: [number | string, Compaction];
-}
-
-export type MigrationState = "pending" | "in_progress" | "paused" | "completed" | "failed" | "rollback_required";
-export type Encoding = "compressed" | "json" | "envelope";
-export type FulltextFormat = "postings" | "entries";
-export type LinkFormat = "numbers" | "ids";
-
-export interface MigrationOptions {
-  namespaces?: string[];
-  encoding?: Encoding;
-  retrain?: boolean;
-  reindex?: boolean;
-  verify?: boolean;
-  batch_size?: number;
-  indexing?: IndexingPolicy;
-  fulltext?: FulltextFormat;
-  vector_links?: LinkFormat;
-}
-
-export interface MigrationStep {
-  /** `train`, `index`, `reencode`, `reindex` or `verify`. */
-  kind: string;
-  namespace: string;
-  estimate: number;
-  done: number;
-  state: MigrationState;
-  cursor?: [string, string];
-  error?: string;
-  result?: string;
-}
-
-export interface Migration {
-  id: string;
-  options: MigrationOptions;
-  engine?: string;
-  layout?: number;
-  layout_after?: number;
-  state: MigrationState;
-  steps: MigrationStep[];
-  before: { namespace: string; nodes: number; edges: number; hyperedges: number; digest: string }[];
-  created_at: number | string;
-  updated_at: number | string;
-}
-
-export type IndexingMode = "default" | "automatic" | "manual" | "hybrid";
-export type IndexKind = "exact" | "range" | "fulltext" | "none";
-
-/** A namespace's indexing policy, as the engine keeps it. */
-export interface IndexingPolicy {
-  mode?: IndexingMode;
-  exclude?: string[];
-  labels?: Record<string, { properties?: Record<string, IndexKind[]>; exclude?: string[] }>;
-  properties?: Record<string, IndexKind[]>;
-  max_per_label?: number;
-}
-
-/** A namespace, with the policy engines with indexing policies report. */
-export type Namespace = NamespaceInfo & { language?: string; indexing?: IndexingPolicy };
-
-export interface Alias {
-  name: string;
-  namespace: string;
-  updated_at: number | string;
-  previous?: string;
-}
-
-// ------------------------------------------------------------- the routes
-
-/** What the database takes on disk; each namespace's records with `namespaces` (reads them all). */
-export function storageReport(client: Grafeno, options: { namespaces?: boolean } = {}): Promise<StorageReport> {
-  return client.request("GET", options.namespaces ? "/v1/storage?namespaces=true" : "/v1/storage");
-}
-
-/** Compacts the open file now, pass by pass; requests wait for each pass. */
-export function compactStorage(client: Grafeno, options: { maximum?: boolean; max_secs?: number } = {}): Promise<Compaction> {
-  return client.request("POST", "/v1/storage/compact", options);
-}
-
-/** Every storage migration recorded in the file. */
-export function storageMigrations(client: Grafeno): Promise<Migration[]> {
-  return client.request("GET", "/v1/storage/migrations");
-}
-
-/** Plans (`dry_run`) or runs a migration to its end; `resume` continues an interrupted one. */
-export function migrateStorage(client: Grafeno, options: MigrationOptions, run: { dry_run?: boolean; resume?: string } = {}): Promise<Migration> {
-  return client.request("POST", "/v1/storage/migrations", { options, ...run });
-}
-
-/** Every namespace, with its indexing policy. */
-export function namespacesWithPolicies(client: Grafeno): Promise<Namespace[]> {
-  return client.request("GET", "/v1/namespaces");
-}
-
-/** Creates a namespace; `indexing` is its policy (the server's default without one). */
-export function createNamespace(client: Grafeno, name: string, options: { description?: string; indexing?: IndexingPolicy } = {}): Promise<Namespace> {
-  return client.request("POST", "/v1/namespaces", { name, ...options });
-}
-
-/** Gives a namespace another policy (`null`: the server's default). Builds no index. */
-export function setNamespaceIndexing(client: Grafeno, name: string, indexing: IndexingPolicy | null): Promise<Namespace> {
-  return client.request("PATCH", `/v1/namespaces/${encodeURIComponent(name)}`, { indexing });
-}
-
-export function aliases(client: Grafeno): Promise<Alias[]> {
-  return client.request("GET", "/v1/aliases");
-}
-
-/** Creates an alias, or moves it to another namespace, in one commit. */
-export function setAlias(client: Grafeno, name: string, namespace: string): Promise<Alias> {
-  return client.request("PUT", `/v1/aliases/${encodeURIComponent(name)}`, { namespace });
-}
-
-export function dropAlias(client: Grafeno, name: string): Promise<void> {
-  return client.request("DELETE", `/v1/aliases/${encodeURIComponent(name)}`);
-}
+/** A namespace, with the policy engines after 0.5.3 report. */
+export type Namespace = NamespaceInfo;
 
 /**
- * What of these routes the engine has, as capabilities: engines report none
- * for them, so the storage report is asked for once. `storage` when it
+ * What of the storage routes the engine has, as capabilities: engines report
+ * none for them, so the storage report is asked for once. `storage` when it
  * answers (owners), `indexing` and `aliases` when the route exists (a 403
- * for others too).
+ * for others too); an engine of 0.5.3 or earlier answers 404.
  */
 export async function storageCapabilities(client: Grafeno): Promise<string[]> {
   try {
-    await storageReport(client);
+    await client.storage();
     return ["storage", "indexing", "aliases"];
   } catch (problem) {
     if (problem instanceof GrafenoError && problem.status === 403) return ["indexing", "aliases"];
@@ -226,12 +60,12 @@ export function formatBytes(bytes: number | null | undefined): string {
 }
 
 /** What a table takes in the file: stored bytes, metadata and space lost inside its pages. */
-export function tableBytes(table: StorageTable): number {
+export function tableBytes(table: TableUsage): number {
   return table.stored_bytes + table.metadata_bytes + table.fragmented_bytes;
 }
 
 /** The tables that hold something, largest first. */
-export function largestTables(tables: StorageTable[]): StorageTable[] {
+export function largestTables(tables: TableUsage[]): TableUsage[] {
   return tables.filter((table) => table.entries > 0 || tableBytes(table) > 0).sort((a, b) => tableBytes(b) - tableBytes(a) || a.name.localeCompare(b.name));
 }
 

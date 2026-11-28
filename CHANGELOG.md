@@ -55,9 +55,8 @@ Storage and indexing, for the engine's storage work (after engine 0.5.3).
   switching an alias, and their keywords in completion.
 - **Fixed**: the index form wraps its fields instead of letting the last
   ones overflow.
-- **The client**: `@grafenodb/client` 0.3.0, as before; it has no typed
-  methods for the storage, policy and alias routes yet, so the Studio
-  calls them through its generic `request`, all in `studio/src/storage-api.ts`.
+- **The client**: `@grafenodb/client` 0.4.0, whose methods for storage,
+  migrations, compaction, indexing policies and aliases the Studio calls.
 
 ## 0.4.0 (2026-11-22)
 

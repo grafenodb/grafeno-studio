@@ -6,20 +6,14 @@ import { Grafeno } from "@grafenodb/client";
 import {
   atLeast,
   capabilitiesOfVersion,
-  compactStorage,
   compactionSummary,
   compressionText,
-  createNamespace,
   formToPolicy,
   formatBytes,
   largestTables,
-  migrateStorage,
   policySummary,
   policyToForm,
-  setAlias,
-  setNamespaceIndexing,
   storageCapabilities,
-  storageReport,
 } from "../src/storage-api.ts";
 
 const json = (value, status = 200) => new Response(status === 204 ? null : JSON.stringify(value), {
@@ -42,20 +36,22 @@ function recording(answer = () => json({})) {
   return { client, calls };
 }
 
-test("the storage routes send the documented requests", async () => {
+test("the client methods the Studio uses send the documented requests", async () => {
   const { client, calls } = recording();
-  await storageReport(client);
-  await storageReport(client, { namespaces: true });
-  await compactStorage(client, { maximum: true });
-  await migrateStorage(client, { encoding: "compressed", verify: true, vector_links: "numbers" }, { dry_run: true });
-  await migrateStorage(client, {}, { resume: "m1" });
-  await createNamespace(client, "docs", { description: "d", indexing: { mode: "hybrid", exclude: ["raw"] } });
-  await setNamespaceIndexing(client, "a b", null);
-  await setAlias(client, "people", "people_v2");
+  await client.storage();
+  await client.storage({ namespaces: true });
+  await client.compactStorage({ maximum: true });
+  await client.planStorageMigration({ encoding: "compressed", verify: true, vector_links: "numbers" });
+  await client.runStorageMigration({ reindex: true });
+  await client.resumeStorageMigration("m1");
+  await client.createNamespace("docs", { description: "d", indexing: { mode: "hybrid", exclude: ["raw"] } });
+  await client.setIndexing("a b", { mode: "manual" });
+  await client.setAlias("people", "people_v2");
   assert.deepEqual(calls.map((call) => `${call.method} ${new URL(call.url).pathname}${new URL(call.url).search}`), [
     "GET /v1/storage",
     "GET /v1/storage?namespaces=true",
     "POST /v1/storage/compact",
+    "POST /v1/storage/migrations",
     "POST /v1/storage/migrations",
     "POST /v1/storage/migrations",
     "POST /v1/namespaces",
@@ -64,10 +60,11 @@ test("the storage routes send the documented requests", async () => {
   ]);
   assert.deepEqual(calls[2].body, { maximum: true });
   assert.deepEqual(calls[3].body, { options: { encoding: "compressed", verify: true, vector_links: "numbers" }, dry_run: true });
-  assert.deepEqual(calls[4].body, { options: {}, resume: "m1" });
-  assert.deepEqual(calls[5].body, { name: "docs", description: "d", indexing: { mode: "hybrid", exclude: ["raw"] } });
-  assert.deepEqual(calls[6].body, { indexing: null });
-  assert.deepEqual(calls[7].body, { namespace: "people_v2" });
+  assert.deepEqual(calls[4].body, { options: { reindex: true } });
+  assert.deepEqual(calls[5].body, { resume: "m1" });
+  assert.deepEqual(calls[6].body, { name: "docs", description: "d", indexing: { mode: "hybrid", exclude: ["raw"] } });
+  assert.deepEqual(calls[7].body, { indexing: { mode: "manual" } });
+  assert.deepEqual(calls[8].body, { namespace: "people_v2" });
 });
 
 test("storage capabilities follow what the storage route answers", async () => {

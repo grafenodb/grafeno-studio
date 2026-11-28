@@ -9,7 +9,6 @@ import {
   type PolicyForm,
   formToPolicy,
   policyToForm,
-  setNamespaceIndexing,
 } from "../storage-api.ts";
 
 const MODES: { mode: IndexingMode; title: string; help: string }[] = [
@@ -125,7 +124,7 @@ export function IndexingPolicyPanel() {
     }
     setBusy(true);
     try {
-      await setNamespaceIndexing(client, namespace, built.policy);
+      await client.setIndexing(namespace, built.policy);
       toast(`Indexing policy of “${namespace}” saved. Properties it has not seen get indexes by it; nothing is built now.`, "ok");
       changed();
     } catch (problem) {

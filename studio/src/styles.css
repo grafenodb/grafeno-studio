@@ -5861,3 +5861,95 @@ button.primary {
   background: var(--accent);
   clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
+
+/* ------------------------------------------------------------- storage */
+
+.badge.warning {
+  background: color-mix(in srgb, var(--warning) 22%, transparent);
+  color: color-mix(in srgb, var(--warning) 70%, var(--text, currentColor));
+}
+
+.badge.ok {
+  background: color-mix(in srgb, var(--ok) 18%, transparent);
+  color: color-mix(in srgb, var(--ok) 60%, var(--text, currentColor));
+}
+
+.badge.auto {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.error-text {
+  color: var(--danger);
+}
+
+.storage-cards .card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.storage-figure {
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.storage-tables .meter {
+  width: 120px;
+}
+
+.migration-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.migration-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.policy-editor .segmented {
+  align-self: flex-start;
+}
+
+.policy-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.policy-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 180px) minmax(120px, 180px) 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.policy-row .chips {
+  flex-wrap: wrap;
+}
+
+.policy-rows > .small-button {
+  align-self: flex-start;
+}
+
+.policy-max input {
+  max-width: 120px;
+}
+
+/* The index form holds up to six fields (kind, label, vectors or
+   properties, name, options, create): they wrap instead of overflowing. */
+.index-form.advanced-index-form {
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+}
+
+.sidebar-pane-heading .sidebar-count {
+  margin-left: auto;
+}
+
+.sidebar-pane-heading .sidebar-add {
+  margin-left: -4px;
+}

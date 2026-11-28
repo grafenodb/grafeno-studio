@@ -5,6 +5,7 @@ import { Icon, type IconName } from "../icons.tsx";
 import { InspectorPanel } from "../components/InspectorPanel.tsx";
 import { useStudio } from "../context.ts";
 import type { NamespaceStats } from "@grafenodb/client";
+import { policySummary } from "../storage-api.ts";
 
 function Bars({ counts }: { counts: Record<string, number> }) {
   const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
@@ -27,7 +28,8 @@ function Bars({ counts }: { counts: Record<string, number> }) {
 }
 
 export function OverviewView() {
-  const { client, namespace, namespaces, setNamespace, revision, newNode, newEdge } = useStudio();
+  const { client, namespace, namespaces, setNamespace, revision, newNode, newEdge, supports } = useStudio();
+  const policies = supports("indexing");
   const [stats, setStats] = useState<NamespaceStats | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -76,6 +78,7 @@ export function OverviewView() {
                   <th>Name</th>
                   <th>Nodes</th>
                   <th>Facts</th>
+                  {policies && <th>Indexing</th>}
                   <th>Created</th>
                 </tr>
               </thead>
@@ -92,6 +95,7 @@ export function OverviewView() {
                     </td>
                     <td className="mono">{info.nodes === 0 ? <span className="muted">empty</span> : info.nodes}</td>
                     <td className="mono">{info.edges}</td>
+                    {policies && <td className="muted small">{policySummary(info.indexing)}</td>}
                     <td className="muted small">{formatTime(info.created_at).slice(0, 10)}</td>
                   </tr>
                 ))}

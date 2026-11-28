@@ -2,7 +2,9 @@ import { useState } from "react";
 
 
 import { describeError } from "../api.ts";
+import { AliasesPanel } from "../components/AliasesPanel.tsx";
 import { IndexesPanel } from "../components/IndexesPanel.tsx";
+import { IndexingPolicyPanel } from "../components/IndexingPolicyPanel.tsx";
 import { KeysPanel } from "../components/KeysPanel.tsx";
 import { useStudio } from "../context.ts";
 import { LOCAL_URL, desktop, isDesktop, saveText } from "../desktop.ts";
@@ -57,7 +59,11 @@ export function AdminView() {
 
       <KeysPanel />
 
+      {supports("indexing") && <IndexingPolicyPanel />}
+
       <IndexesPanel />
+
+      {supports("aliases") && <AliasesPanel />}
 
       <div className="panel stack">
         <h2>Integrity of “{namespace}”</h2>

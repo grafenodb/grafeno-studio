@@ -2,7 +2,6 @@ import { type CSSProperties, type PointerEvent as ReactPointerEvent, useCallback
 
 import { type About,
   type Connection,
-  type NamespaceInfo,
   clientFor,
   defaultUrl,
   describeError,
@@ -18,9 +17,11 @@ import { type About,
   saveServer,
 } from "./api.ts";
 import { EdgeForm, NodeForm } from "./components/Forms.tsx";
+import { NamespaceForm } from "./components/NamespaceForm.tsx";
 import { type ConfirmOptions, type NewEdgeOptions, type NewNodeOptions, type Studio, StudioContext, useStudio } from "./context.ts";
 import { Icon, type IconName, Logo } from "./icons.tsx";
 import { Modal, useNodeSearch } from "./ui.tsx";
+import { capabilitiesOfVersion, createNamespace as createNamespaceWith, type IndexingPolicy, type Namespace, storageCapabilities } from "./storage-api.ts";
 import { type DesktopSession, desktop, isDesktop } from "./desktop.ts";
 import { AdminView } from "./views/AdminView.tsx";
 import { AccessView } from "./views/AccessView.tsx";
@@ -33,6 +34,7 @@ import { OverviewView } from "./views/OverviewView.tsx";
 import { PalaceView } from "./views/PalaceView.tsx";
 import { ScriptsView } from "./views/ScriptsView.tsx";
 import { SearchView } from "./views/SearchView.tsx";
+import { StorageView } from "./views/StorageView.tsx";
 import { StartView } from "./views/StartView.tsx";
 import {
   addWorkspaceDocument,
@@ -56,6 +58,7 @@ const VIEWS: { id: string; title: string; icon: IconName; hint: string; needs?: 
   { id: "memory", title: "Memory", icon: "memory", hint: "Duplicates, decay, consolidation", needs: "memory" },
   { id: "palace", title: "Palaces", icon: "map", hint: "Rooms, walks, routes and reflection", needs: "tools" },
   { id: "admin", title: "Administration", icon: "admin", hint: "Check, rebuild, export, import" },
+  { id: "storage", title: "Storage", icon: "disk", hint: "Disk use, compaction and storage migrations", needs: "storage" },
   { id: "cluster", title: "Cluster", icon: "cluster", hint: "Members, Raft groups, lag, where namespaces live", needs: "cluster" },
   { id: "access", title: "Access", icon: "access", hint: "Users, roles and their privileges", needs: "roles" },
 ];
@@ -372,7 +375,7 @@ function NamespaceMenu() {
 
 /** Ctrl+K: jump to a view, run an action or open a node. */
 function CommandPalette({ onClose }: { onClose: () => void }) {
-  const { newNode, newEdge, namespaces, setNamespace, supports } = useStudio();
+  const { newNode, newEdge, newNamespace, namespaces, setNamespace, supports } = useStudio();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const { results, searching } = useNodeSearch(query, 6);
@@ -381,6 +384,7 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
     ...VIEWS.filter((view) => !view.needs || supports(view.needs)).map((view) => ({ key: `v-${view.id}`, icon: view.icon, title: `Go to ${view.title}`, hint: view.hint, run: () => go(view.id) })),
     { key: "new-node", icon: "node" as IconName, title: "New node", hint: "Create a node", run: () => newNode({ onCreated: (id) => go("explorer", id) }) },
     { key: "new-edge", icon: "link" as IconName, title: "New fact", hint: "Connect two nodes", run: () => newEdge() },
+    { key: "new-namespace", icon: "folder" as IconName, title: "New namespace", hint: "Create a namespace, with its indexing policy", run: () => newNamespace() },
     ...namespaces.map(({ name }) => ({ key: `ns-${name}`, icon: "folder" as IconName, title: `Namespace: ${name}`, hint: "Switch namespace", run: () => setNamespace(name) })),
   ].filter((command) => !text || command.title.toLowerCase().includes(text) || command.hint.toLowerCase().includes(text));
   const nodes = results.map((node) => ({
@@ -454,10 +458,12 @@ export function App() {
   const [connection, setConnection] = useState<Connection | null>(null);
   const [version, setVersion] = useState<string>("");
   const [about, setAbout] = useState<About | null>(null);
+  // Capabilities engines have without reporting them (the storage routes).
+  const [found, setFound] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(true);
   const [route, setRoute] = useState(parseHash);
-  const [namespaces, setNamespaces] = useState<NamespaceInfo[]>([]);
+  const [namespaces, setNamespaces] = useState<Namespace[]>([]);
   const [namespace, setNamespaceState] = useState(() => readSetting("grafeno.studio.namespace", ""));
   const [documents, setDocuments] = useState<WorkspaceDocument[]>(() => {
     const initial = parseHash();
@@ -471,6 +477,7 @@ export function App() {
   const [confirming, setConfirming] = useState<(ConfirmOptions & { resolve: (ok: boolean) => void }) | null>(null);
   const [nodeForm, setNodeForm] = useState<NewNodeOptions | null>(null);
   const [edgeForm, setEdgeForm] = useState<NewEdgeOptions | null>(null);
+  const [namespaceForm, setNamespaceForm] = useState(false);
   const [palette, setPalette] = useState(false);
   const [scriptsOpened, setScriptsOpened] = useState(() => parseHash().view === "scripts");
   const [collapsed, setCollapsed] = useState(() => readSetting("grafeno.studio.collapsed", "") === "1");
@@ -600,6 +607,14 @@ export function App() {
   }, []);
 
   const client = useMemo(() => (connection ? clientFor(connection) : null), [connection]);
+
+  useEffect(() => {
+    setFound([]);
+    if (!client) return;
+    let cancelled = false;
+    void storageCapabilities(client).then((list) => !cancelled && setFound(list));
+    return () => { cancelled = true; };
+  }, [client]);
   const current = namespace || "default";
   const currentInfo = namespaces.find((info) => info.name === current);
   const workspaceKey = connection
@@ -752,9 +767,11 @@ export function App() {
     return stopOpen;
   }, [openLocal]);
   const createNamespace = useCallback(
-    async (name: string, description?: string) => {
+    async (name: string, description?: string, indexing?: IndexingPolicy) => {
       if (!client) return;
-      const info = await client.createNamespace(name, description);
+      const info: Namespace = indexing
+        ? await createNamespaceWith(client, name, { description, indexing })
+        : await client.createNamespace(name, description);
       setNamespaces((list) => [...list, info].sort((a, b) => (a.name < b.name ? -1 : 1)));
       setNamespace(info.name);
       changed();
@@ -790,7 +807,7 @@ export function App() {
   const studio: Studio = {
     client,
     connection,
-    supports: (capability) => about?.capabilities.includes(capability) ?? false,
+    supports: (capability) => (about?.capabilities.includes(capability) ?? false) || found.includes(capability) || capabilitiesOfVersion(about?.version).includes(capability),
     namespace: current,
     setNamespace,
     namespaces,
@@ -802,6 +819,7 @@ export function App() {
     confirm,
     newNode: (options = {}) => setNodeForm(options),
     newEdge: (options = {}) => setEdgeForm(options),
+    newNamespace: () => setNamespaceForm(true),
   };
   const view = route.view;
   const layout = view === "graph" ? "main canvas-view" : view === "scripts" || view === "explorer" ? "main full" : "main";
@@ -853,6 +871,9 @@ export function App() {
               <span>Graph workspaces</span>
             </div>
             <span className="sidebar-count">{namespaces.length}</span>
+            <button className="ghost icon-button sidebar-add" title="New namespace" aria-label="New namespace" onClick={() => setNamespaceForm(true)}>
+              <Icon name="plus" size={14} />
+            </button>
           </div>
           <button className="sidebar-search" onClick={() => setPalette(true)}>
             <Icon name="search" size={15} />
@@ -985,6 +1006,7 @@ export function App() {
           {view === "memory" && <MemoryView />}
           {view === "palace" && <PalaceView />}
           {view === "admin" && <AdminView />}
+          {view === "storage" && <StorageView />}
           {view === "cluster" && <ClusterView />}
           {view === "access" && <AccessView />}
         </main>
@@ -1003,6 +1025,7 @@ export function App() {
 
       {nodeForm && <NodeForm options={nodeForm} onClose={() => setNodeForm(null)} />}
       {edgeForm && <EdgeForm options={edgeForm} onClose={() => setEdgeForm(null)} />}
+      {namespaceForm && <NamespaceForm onClose={() => setNamespaceForm(false)} />}
       {palette && <CommandPalette onClose={() => setPalette(false)} />}
       {confirming && (
         <Modal

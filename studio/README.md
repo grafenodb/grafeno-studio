@@ -48,11 +48,20 @@ done from it, without a terminal:
   relations, and review proposals.
 - **Administration**: who the Studio is connected as and, for owners, the
   access keys (create with grants per namespace, own-records-only and
-  owner options; the secret is shown once; revoke); indexes, check,
+  owner options; the secret is shown once; revoke); the namespace's
+  indexing policy (mode, rules per label and property, exclusions) and
+  aliases, on engines that have them; indexes (with their origin, manual
+  or automatic, and how often reads used them), vector indexes on the node
+  embeddings (`@embedding`), check,
   rebuild, export and import (JSON Lines, and GraphML or CSV for other
   graph tools), a backup of the whole database file (owners),
   and deleting the namespace with everything in it (after a
   confirmation).
+- **Storage** (owners, on engines with the storage routes): what the
+  database takes on disk (tables largest first, free and fragmented
+  space, compression and its dictionaries, the work pending), compacting
+  it while it keeps working, and storage migrations, planned first and
+  run to their end, with their steps.
 
 Ctrl+K opens a command palette (views, actions, namespaces and nodes).
 

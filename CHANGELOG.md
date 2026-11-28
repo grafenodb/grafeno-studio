@@ -11,6 +11,54 @@ Each version says which engines it works with. It speaks to engines only
 through their HTTP API, checks each one on connecting (`GET /v1/about`),
 and hides what an engine lacks.
 
+## Unreleased
+
+Storage and indexing, for the engine's storage work (after engine 0.5.3).
+
+- **Works with**: Grafeno engines of HTTP API version 1, from engine 0.1.0,
+  as before. Engines report no capability for the storage routes, so the
+  Studio asks for `GET /v1/storage` once on connecting: Storage, indexing
+  policies and aliases show only on engines that answer it (an engine
+  built after 0.5.3); vector indexes on `@embedding` need engine 0.5.3.
+- **Added**: a Storage view (owners): what the database takes on disk
+  (the file, what is stored, free pages, space lost inside pages, each
+  table largest first, each namespace's records on request), the work
+  pending, whether values are compressed and the dictionaries trained per
+  namespace, and the last compaction. **Compact now** gives the space
+  deletes freed back while the server keeps working (optionally packing
+  partly filled pages too) and shows the file before and after, the
+  passes and the longest one, what a request waited at most.
+- **Added**: storage migrations in the Storage view: every migration
+  recorded in the file with its options, state and steps (done of
+  estimated, results, errors), resuming one that stopped, and a new one
+  planned first (a dry run that writes nothing) and then run: re-encoding
+  records (compressed, envelope or JSON), retraining dictionaries,
+  rebuilding indexes, verifying every record, the full-text and vector
+  link formats and an indexing policy for the chosen namespaces.
+- **Added**: indexing policies per namespace. A new namespace (a **+** in
+  the namespaces sidebar, or New namespace in Ctrl+K) takes its policy
+  with it, and Administration shows and changes the current one's: the
+  mode (the server's default, automatic, hybrid or manual), rules per
+  label and property (exact, range, full-text or none), exclusions, and
+  the most automatic indexes a label gets. Overview lists each namespace's
+  policy.
+- **Added**: the index list says each index's origin (manual, or auto when
+  the namespace's policy made it) and how many reads used it since the
+  server started.
+- **Added**: vector indexes on the node embeddings: Administration creates
+  them on `@embedding` by default (with a dimension, nothing to fill),
+  and marks them in the list; a list property stays available.
+- **Added**: namespace aliases in Administration: create one, move it to
+  another namespace in one commit, drop it.
+- **Added**: script snippets for a vector index on the embeddings, an
+  indexing policy, a write in batches (`CALL { … } IN TRANSACTIONS`) and
+  switching an alias, and their keywords in completion.
+- **Fixed**: the index form wraps its fields instead of letting the last
+  ones overflow.
+- **The client**: `@grafenodb/client` 0.3.0, as before; it has no typed
+  methods for the storage, policy and alias routes yet, so the Studio
+  calls them through its generic `request`, all in `studio/src/storage-api.ts`.
+
 ## 0.4.0 (2026-11-22)
 
 Hyperedges, for engine 0.5.0.

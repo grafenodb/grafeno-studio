@@ -18,13 +18,11 @@ their HTTP API, as any client does, and is installed apart from the engine
 - **A Grafeno server**: the service installed on this computer (found on
   its default address, `127.0.0.1:7810`), one on another machine, or a
   cluster given by its members (`http://a:7810, http://b:7810`). Servers
-  are kept in a list on the start screen. Connecting takes two steps:
-  first the address and the server's token (`grafeno config token`, on the
-  server), which must be accepted; then an administrator (a superuser)
-  signs in with a name and a password, and the window works as that
-  account. A server with no accounts yet offers to make its first
-  administrator with the token; "Continue with the token only" works with
-  the token's rights, without an account.
+  are kept in a list on the start screen. Enter the address and the server's
+  token (`grafeno config token`, on the server) to connect directly with the
+  token's rights. Alternatively, choose account sign-in to enter an
+  administrator's name and password. A server with no accounts yet offers
+  to make its first administrator with the token.
 
 The application does contain SQLite for client-only data such as the local
 script library. That database lives in the application's private

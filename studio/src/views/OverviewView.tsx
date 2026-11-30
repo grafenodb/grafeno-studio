@@ -28,13 +28,24 @@ function Bars({ counts }: { counts: Record<string, number> }) {
 }
 
 export function OverviewView() {
-  const { client, namespace, namespaces, setNamespace, revision, newNode, newEdge, supports } = useStudio();
+  const { client, namespace, namespaces, setNamespace, revision, changed, newNode, newEdge, newNamespace, supports } = useStudio();
   const policies = supports("indexing");
-  const [stats, setStats] = useState<NamespaceStats | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [statsByNamespace, setStatsByNamespace] = useState<Record<string, NamespaceStats>>({});
+  const [error, setError] = useState<{ namespace: string; message: string } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const stats = statsByNamespace[namespace];
 
   useEffect(() => {
-    client.namespace(namespace).stats().then(setStats).catch((e) => setError(describeError(e)));
+    let active = true;
+    client.namespace(namespace).stats()
+      .then((next) => {
+        if (!active) return;
+        setStatsByNamespace((known) => ({ ...known, [namespace]: next }));
+        setError(null);
+      })
+      .catch((failure) => { if (active) setError({ namespace, message: describeError(failure) }); })
+      .finally(() => { if (active) setRefreshing(false); });
+    return () => { active = false; };
   }, [client, namespace, revision]);
 
   return (
@@ -56,14 +67,22 @@ export function OverviewView() {
           </button>
         </div>
       </div>
-      {error && <div className="error">{error}</div>}
+      {error?.namespace === namespace && <div className="error">{error.message}</div>}
       <div className="overview-grid">
         <section className="panel overview-namespaces">
-          <header className="panel-heading">
-            <div>
+          <header className="panel-heading overview-namespaces-heading">
+            <div className="row">
               <h2>Namespaces</h2>
+              <span className="panel-count">{namespaces.length}</span>
             </div>
-            <span className="panel-count">{namespaces.length}</span>
+            <div className="row overview-namespace-actions">
+              <button className="small-button" disabled={refreshing} onClick={() => { setRefreshing(true); changed(); }} title="Reload namespaces and statistics">
+                <Icon name="refresh" /> {refreshing ? "Refreshing…" : "Refresh"}
+              </button>
+              <button className="small-button" onClick={newNamespace}>
+                <Icon name="plus" /> New namespace
+              </button>
+            </div>
           </header>
           {namespaces.length === 0 && (
             <p className="muted small">
@@ -103,39 +122,39 @@ export function OverviewView() {
             </table>
           </div>
         </section>
-        {stats && (
-          <InspectorPanel title="Namespace details" subtitle={namespace} className="overview-composition">
-      {stats && (
-        <section className="property-list" aria-label="Namespace totals">
-          {[
-            ["Nodes", stats.nodes, "node"],
-            ["Facts", stats.edges, "link"],
-            ["Texts", stats.texts, "file"],
-            ["Vectors", stats.vectors, "graph"],
-            ["Dimension", stats.vector_dimension ?? "—", "target"],
-          ].map(([label, value, icon], index) => (
-            <article key={label} className={index < 2 ? "metric primary-metric" : "metric"}>
-              <Icon name={icon as IconName} size={16} />
-              <div>
-                <span className="metric-label">{label}</span>
-                <strong className="metric-value">{typeof value === "number" ? value.toLocaleString() : value}</strong>
+        <InspectorPanel title="Namespace details" subtitle={namespace} className="overview-composition">
+          {stats ? (
+            <>
+              <section className="property-list" aria-label="Namespace totals">
+                {[
+                  ["Nodes", stats.nodes, "node"],
+                  ["Facts", stats.edges, "link"],
+                  ["Texts", stats.texts, "file"],
+                  ["Vectors", stats.vectors, "graph"],
+                  ["Dimension", stats.vector_dimension ?? "—", "target"],
+                ].map(([label, value, icon], index) => (
+                  <article key={label} className={index < 2 ? "metric primary-metric" : "metric"}>
+                    <Icon name={icon as IconName} size={16} />
+                    <div>
+                      <span className="metric-label">{label}</span>
+                      <strong className="metric-value">{typeof value === "number" ? value.toLocaleString() : value}</strong>
+                    </div>
+                  </article>
+                ))}
+              </section>
+              <div className="composition-grid">
+                <section>
+                  <h3>Node labels</h3>
+                  <Bars counts={stats.node_labels} />
+                </section>
+                <section>
+                  <h3>Fact types</h3>
+                  <Bars counts={stats.edge_labels} />
+                </section>
               </div>
-            </article>
-          ))}
-        </section>
-      )}
-            <div className="composition-grid">
-              <section>
-                <h3>Node labels</h3>
-                <Bars counts={stats.node_labels} />
-              </section>
-              <section>
-                <h3>Fact types</h3>
-                <Bars counts={stats.edge_labels} />
-              </section>
-            </div>
-          </InspectorPanel>
-        )}
+            </>
+          ) : <p className="muted small overview-stats-loading">Loading namespace details…</p>}
+        </InspectorPanel>
       </div>
     </div>
   );

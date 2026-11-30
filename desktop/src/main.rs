@@ -112,6 +112,17 @@ fn stop_later(sessions: Vec<LocalEngine>) {
     }
 }
 
+#[cfg(windows)]
+fn use_studio_context_menus(window: &WebviewWindow) {
+    let _ = window.with_webview(|webview| unsafe {
+        if let Ok(inner) = webview.controller().CoreWebView2() {
+            if let Ok(settings) = inner.Settings() {
+                let _ = settings.SetAreDefaultContextMenusEnabled(false);
+            }
+        }
+    });
+}
+
 /// Opens `path` in the window `label` with the installed engine. The
 /// window's previous database stays open if the new one fails.
 fn open_path(app: &AppHandle, label: &str, path: PathBuf) -> Result<SessionInfo, String> {
@@ -170,6 +181,8 @@ fn new_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         // Studio owns its complete toolbar. Keep the native File/Edit/View
         // menu out of every Windows and Linux window.
         let _ = window.remove_menu();
+        #[cfg(windows)]
+        use_studio_context_menus(window);
     })
 }
 
@@ -437,6 +450,10 @@ fn main() {
             // Tauri may provide a platform menu by default. Grafeno Studio
             // uses its own toolbar, so remove it before the first window is shown.
             let _ = app.remove_menu();
+            #[cfg(windows)]
+            if let Some(window) = app.get_webview_window("main") {
+                use_studio_context_menus(&window);
+            }
             let handle = app.handle().clone();
             let desktop = handle.state::<Desktop>();
             *desktop.recent.lock().expect("not poisoned") = load_recent(&handle);

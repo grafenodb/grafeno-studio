@@ -37,6 +37,7 @@ interface ScriptOutput {
   runs: Run[];
   tab: "messages" | number;
   mode: "table" | "json" | "graph" | "chart" | "profile" | "trace";
+  namespace?: string;
 }
 
 const EMPTY_OUTPUT: ScriptOutput = { runs: [], tab: "messages", mode: "table" };
@@ -94,6 +95,13 @@ const SNIPPETS: { name: string; text: string }[] = [
   { name: "Unique constraint", text: "CREATE CONSTRAINT FOR (p:Person) REQUIRE p.email IS UNIQUE;" },
   { name: "Required property", text: "CREATE CONSTRAINT person_name FOR (p:Person) REQUIRE p.name IS NOT NULL;" },
   { name: "Explicit transaction", text: "BEGIN;\nCREATE (:Note {title: 'Atomic change'});\nCREATE (:Tag {name: 'transaction'});\nCOMMIT;" },
+  { name: "Server settings", text: "SHOW SETTINGS;" },
+  { name: "Maintenance window", text: "ALTER SERVER SET maintenance.window = '01:00-03:00';\n\n-- Back to the default (every night, 03:00-05:00 UTC)\n-- ALTER SERVER RESET maintenance;" },
+  { name: "Fuzzy index", text: "CREATE FUZZY INDEX FOR (p:Person) ON (p.name);\n\nCALL db.searchFuzzy('Person', 'name', 'maria garsia', 10, 'jaro_winkler')\nYIELD node, score\nRETURN node, score;" },
+  { name: "Match rule (probabilistic)", text: "CREATE OR REPLACE MATCH RULE FOR :Person {\n  strong_keys: ['national_id'],\n  model: 'fellegi_sunter', same: 0.95, review: 0.5,\n  blocking: [\n    ['phonetic_es(first_word(surname))', 'year(born_on)'],\n    ['born_on'],\n    ['first_word(surname)', 'first_word(name)'],\n    ['initials(name)', 'initials(surname)', 'year(born_on)']\n  ],\n  fields: [\n    {key: 'surname', measure: 'jaro_winkler', frequency: true},\n    {key: 'name', measure: 'jaro_winkler', weight: 1.5},\n    {key: 'name', measure: 'phonetic_es', weight: 0.5, bias: -0.5},\n    {key: 'born_on', measure: 'date', days: 365, frequency: true},\n    {key: 'sex', measure: 'exact'}\n  ]};\n\nSHOW MATCH RULES;" },
+  { name: "Train a match rule", text: "TRAIN MATCH RULE FOR :Person {sample: 300, random_pairs: 50000};" },
+  { name: "Find the same person", text: "CALL db.match('Person',\n  {surname: 'Garsia Lopes', name: 'Maria Jose', born_on: '1985-12-03', sex: 'F'}, 10)\nYIELD node, score, decision, fields, bits\nRETURN node, score, decision, bits,\n  [f IN fields | f.key + ' ' + f.level + ' ' + toString(round(f.bits, 1))] AS why;" },
+  { name: "Similar text", text: "RETURN text.jaroWinkler('martha', 'marhta') AS jaro_winkler,\n  text.levenshtein('kitten', 'sitting') AS edits,\n  text.phonetic('Vásquez') = text.phonetic('Basques') AS sounds_alike;" },
   { name: "Query plan (EXPLAIN)", text: "EXPLAIN MATCH (p:Person)-[:works_at]->(c)\nRETURN p.name, c.name;" },
   { name: "Cost per step (PROFILE)", text: "PROFILE MATCH (p:Person)-[:works_at]->(c)\nRETURN c.name, count(p);" },
 ];
@@ -140,8 +148,15 @@ function download(name: string, text: string, type: string): void {
   void saveText(name, text, type);
 }
 
+function elapsedTime(ms: number): string {
+  const tenths = Math.floor(ms / 100);
+  const minutes = Math.floor(tenths / 600);
+  const seconds = Math.floor(tenths / 10) % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${tenths % 10}`;
+}
+
 export function ScriptsView() {
-  const { client, connection, namespace, schema, revision, supports, changed, confirm, toast } = useStudio();
+  const { client, connection, namespace, setNamespace, schema, revision, supports, changed, confirm, toast } = useStudio();
   const [library, setLibrary] = useState<Library>(() => {
     const script = createScript("", "Script 1", "", null);
     return { scripts: [script], active: script.id };
@@ -151,6 +166,8 @@ export function ScriptsView() {
   const [saveState, setSaveState] = useState<"loading" | "saving" | "saved" | "error">("loading");
   const [outputs, setOutputs] = useState<Record<string, ScriptOutput>>({});
   const [running, setRunning] = useState(false);
+  const [runProgress, setRunProgress] = useState<{ startedAt: number; current: number; total: number; script: string } | null>(null);
+  const [elapsedMs, setElapsedMs] = useState(0);
   const [stopOnError, setStopOnError] = useState(true);
   const [recordTrace, setRecordTrace] = useState(false);
   const [algorithms, setAlgorithms] = useState<AlgorithmInfo[]>([]);
@@ -171,6 +188,12 @@ export function ScriptsView() {
   }, []);
   const setTab = (next: ScriptOutput["tab"]) => patchOutput(active.id, { tab: next });
   const setMode = (next: ScriptOutput["mode"]) => patchOutput(active.id, { mode: next });
+
+  useEffect(() => {
+    if (!runProgress) return;
+    const timer = window.setInterval(() => setElapsedMs(performance.now() - runProgress.startedAt), 100);
+    return () => window.clearInterval(timer);
+  }, [runProgress?.startedAt]);
 
   useEffect(() => {
     window.requestAnimationFrame(() => {
@@ -337,15 +360,18 @@ export function ScriptsView() {
         toast("Nothing to run: write a statement first.", "info");
         return;
       }
+      setElapsedMs(0);
+      setRunProgress({ startedAt: performance.now(), current: 1, total: statements.length, script: active.name });
       setRunning(true);
       stop.current = false;
       const graph = client.namespace(namespace);
       const done: Run[] = [];
       let wrote = false;
       let transaction: Transaction | null = null;
-      patchOutput(scriptId, { runs: [] });
-      for (const statement of statements) {
+      patchOutput(scriptId, { runs: [], namespace });
+      for (const [index, statement] of statements.entries()) {
         if (stop.current) break;
+        setRunProgress((progress) => progress ? { ...progress, current: index + 1 } : null);
         editor.current?.mark({ running: [statement.from, statement.to] });
         const started = performance.now();
         try {
@@ -407,8 +433,9 @@ export function ScriptsView() {
       if (selectedTab !== "messages") patchOutput(scriptId, { tab: failed || lastTable === undefined ? "messages" : lastTable });
       if (wrote) changed();
       setRunning(false);
+      setRunProgress(null);
     },
-    [running, active.id, active.text, tab, client, namespace, stopOnError, recordTrace, changed, toast, patchOutput],
+    [running, active.id, active.name, active.text, tab, client, namespace, stopOnError, recordTrace, changed, toast, patchOutput],
   );
 
   useEffect(() => {
@@ -450,8 +477,10 @@ export function ScriptsView() {
     event.preventDefault();
     const box = workspace.current?.getBoundingClientRect();
     if (!box) return;
+    const startY = event.clientY;
+    const startSplit = split;
     const move = (e: PointerEvent) => {
-      const percent = Math.min(85, Math.max(15, ((e.clientY - box.top) / box.height) * 100));
+      const percent = Math.min(85, Math.max(15, startSplit + ((e.clientY - startY) / box.height) * 100));
       setSplit(percent);
     };
     const up = () => {
@@ -473,7 +502,10 @@ export function ScriptsView() {
   const tables = runs.map((run, index) => ({ run, index })).filter(({ run }) => (run.result?.columns.length ?? 0) > 0 || Boolean(run.result?.trace));
   const current = typeof tab === "number" ? runs[tab]?.result : undefined;
   const total = runs.reduce((sum, run) => sum + run.ms, 0);
-  const openNode = useCallback((id: string) => go("explorer", id), []);
+  const openNode = useCallback((id: string) => {
+    if (output.namespace && output.namespace !== namespace) setNamespace(output.namespace);
+    go("explorer", id);
+  }, [namespace, output.namespace, setNamespace]);
 
   const importLibrary = async (file: File) => {
     if (!owner) return;
@@ -634,6 +666,9 @@ export function ScriptsView() {
               </button>
             </>
           )}
+          <button className="ghost" onClick={() => editor.current?.format()} title="Format the selection, or the whole script (Shift+Alt+F)">
+            <Icon name="braces" /> Format
+          </button>
           <label className="check small">
             <input type="checkbox" checked={stopOnError} onChange={(event) => setStopOnError(event.target.checked)} /> Stop on error
           </label>
@@ -747,6 +782,15 @@ export function ScriptsView() {
               </div>
             )}
           </div>
+          {running && runProgress && (
+            <div className="script-progress" role="timer" aria-live="off">
+              <span className="script-progress-dot" aria-hidden="true" />
+              <span className="script-progress-label">
+                {runProgress.script}: statement {runProgress.current} of {runProgress.total}
+              </span>
+              <span className="script-progress-time"><Icon name="clock" size={13} /> {elapsedTime(elapsedMs)} elapsed</span>
+            </div>
+          )}
           <div className="result-body">
             {tab === "messages" ? (
               runs.length === 0 ? (
@@ -791,11 +835,11 @@ export function ScriptsView() {
                   rows={current.profile.map((step) => [step.step, step.operation, step.rows ?? null, step.reads ?? null, (step.time_ms ?? 0).toFixed(2), step.details])}
                 />
               ) : mode === "json" ? (
-                <JsonTree value={current.rows} />
+                <JsonTree value={rowsAsObjects(current.columns, current.rows)} />
               ) : mode === "graph" && hasGraph(current.rows) ? (
                 <MiniGraph rows={current.rows} onOpen={openNode} />
               ) : (
-                <ResultTable columns={current.columns} rows={current.rows} />
+                <ResultTable columns={current.columns} rows={current.rows} onOpenNode={openNode} />
               )
             ) : null}
           </div>
@@ -803,6 +847,13 @@ export function ScriptsView() {
       </div>
     </div>
   );
+}
+
+/** Each row as an object keyed by its column, for the JSON view: a column
+ * that repeats a name keeps it with its position (`name (2)`). */
+export function rowsAsObjects(columns: string[], rows: unknown[][]): Record<string, unknown>[] {
+  const keys = columns.map((column, at) => (columns.indexOf(column) === at ? column : `${column} (${at + 1})`));
+  return rows.map((row) => Object.fromEntries(keys.map((key, at) => [key, row[at] ?? null])));
 }
 
 function SchemaGroup({ title, children, empty, collapsed }: { title: string; children: React.ReactNode; empty?: string; collapsed?: boolean }) {

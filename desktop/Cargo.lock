@@ -1413,6 +1413,7 @@ dependencies = [
  "tauri-plugin-window-state",
  "tokio",
  "ureq",
+ "webview2-com",
 ]
 
 [[package]]

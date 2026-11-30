@@ -170,7 +170,11 @@
   grid-template-columns: minmax(0, 1fr) minmax(240px, 30%);
 }
 
+/* In the walk, the graph keeps to its column: elsewhere it fills the panel. */
 .trace-stage .mini-graph-wrap {
+  position: relative;
+  inset: auto;
+  height: 100%;
   min-height: 220px;
   border-right: 1px solid var(--border);
 }
@@ -1410,6 +1414,10 @@ textarea {
     background var(--fast);
 }
 
+:where(input:not([type="checkbox"]):not([type="range"]):not([type="file"]):not([type="hidden"]), select) {
+  height: 40px;
+}
+
 select {
   background-color: var(--panel-solid);
 }
@@ -1587,6 +1595,7 @@ label.check {
 }
 
 .label-input input {
+  height: auto;
   border: 0;
   flex: 1;
   min-width: 90px;
@@ -2081,6 +2090,7 @@ dl.facts dd {
 }
 
 .palette-input input {
+  height: auto;
   flex: 1;
   border: 0;
   font-size: 18px;
@@ -3027,6 +3037,7 @@ button.schema-item {
 }
 
 .script-tab input {
+  height: auto;
   padding: 1px 4px;
   width: 120px;
 }
@@ -3121,6 +3132,53 @@ button.schema-item {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+.script-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.script-progress-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: script-progress-pulse 1s ease-in-out infinite alternate;
+}
+
+.script-progress-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.script-progress-time {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes script-progress-pulse {
+  to { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .script-progress-dot { animation: none; }
 }
 
 .result-tabs {
@@ -5205,6 +5263,24 @@ h2 {
   border-bottom: 0;
   border-radius: 5px 5px 0 0;
   color: var(--muted);
+  cursor: grab;
+  user-select: none;
+}
+
+.workspace-tab:active {
+  cursor: grabbing;
+}
+
+.workspace-tab.dragging {
+  opacity: 0.5;
+}
+
+.workspace-tab.drop-before {
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.workspace-tab.drop-after {
+  box-shadow: inset -3px 0 var(--accent);
 }
 
 .workspace-tab:hover {
@@ -5248,6 +5324,14 @@ h2 {
 
 .workspace-tab-target:hover {
   background: transparent;
+}
+
+.workspace-tab-target {
+  cursor: grab;
+}
+
+.workspace-tab.dragging .workspace-tab-target {
+  cursor: grabbing;
 }
 
 .workspace-tab-target .icon {
@@ -5305,6 +5389,25 @@ h2 {
 .workspace-tab-close:hover {
   color: var(--text);
   background: var(--hover);
+}
+
+.tab-context-menu {
+  position: fixed;
+  z-index: 70;
+  min-width: 205px;
+}
+
+.tab-context-menu .menu-item {
+  padding: 7px 10px;
+}
+
+.tab-context-menu .menu-item:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+
+.tab-context-menu .menu-item:disabled:hover {
+  background: transparent;
 }
 
 .statusbar {
@@ -5451,6 +5554,11 @@ button.primary {
   gap: 12px;
 }
 
+.overview-stats-loading {
+  min-height: 170px;
+  padding: 16px;
+}
+
 .panel-heading {
   min-height: 58px;
   padding: 11px 14px;
@@ -5461,6 +5569,14 @@ button.primary {
   min-width: 30px;
   height: 24px;
   border-radius: 4px;
+}
+
+.overview-namespaces-heading {
+  flex-wrap: wrap;
+}
+
+.overview-namespace-actions {
+  margin-left: auto;
 }
 
 .overview-namespaces .table-wrap {
@@ -5707,6 +5823,14 @@ button.primary {
   width: 100%;
   padding: 3px 7px;
   border-right: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.toolbar-nav::-webkit-scrollbar {
+  display: block;
+  height: 6px;
 }
 
 .toolbar-item {

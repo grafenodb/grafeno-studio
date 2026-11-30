@@ -17,6 +17,7 @@ import { tags } from "@lezer/highlight";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 
 import { type GqCompletionSchema, gqCompletion, gqLanguage } from "../gq.ts";
+import { formatGq } from "../gq-format.ts";
 
 const highlight = HighlightStyle.define([
   { tag: tags.keyword, color: "var(--syntax-keyword)", fontWeight: "600" },
@@ -36,9 +37,11 @@ const theme = EditorView.theme({
   ".cm-content": { caretColor: "var(--accent)", padding: "10px 0" },
   ".cm-gutters": { backgroundColor: "transparent", color: "var(--faint)", border: "none", paddingLeft: "6px" },
   ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--text)" },
-  ".cm-activeLine": { backgroundColor: "var(--hover)" },
+  ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--accent) 7%, transparent)" },
   "&.cm-focused": { outline: "none" },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "var(--selection) !important" },
+  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
+    backgroundColor: "color-mix(in srgb, var(--accent) 44%, transparent) !important",
+  },
   ".cm-cursor": { borderLeftColor: "var(--accent)", borderLeftWidth: "2px" },
   ".cm-matchingBracket": { backgroundColor: "var(--accent-soft)", outline: "none" },
   ".cm-tooltip": { backgroundColor: "var(--panel-raised)", border: "1px solid var(--border)", borderRadius: "8px", overflow: "hidden" },
@@ -83,6 +86,7 @@ export interface CodeEditorHandle {
   cursor(): number;
   focus(): void;
   insert(text: string): void;
+  format(): void;
   /** Moves the cursor to a 1-based line and column. */
   goto(line: number, column: number): void;
   mark(marks: { error?: number; running?: [number, number] } | null): void;
@@ -93,6 +97,22 @@ interface Props {
   onChange: (value: string) => void;
   onRun: (all: boolean) => void;
   schema: () => GqCompletionSchema;
+}
+
+function formatEditor(editor: EditorView): void {
+  const selection = editor.state.selection.main;
+  const from = selection.empty ? 0 : selection.from;
+  const to = selection.empty ? editor.state.doc.length : selection.to;
+  const original = editor.state.sliceDoc(from, to);
+  const formatted = formatGq(original);
+  if (formatted === original) return;
+  const cursor = selection.empty ? Math.min(selection.head, formatted.length) : formatted.length;
+  editor.dispatch({
+    changes: { from, to, insert: formatted },
+    selection: EditorSelection.cursor(from + cursor),
+    scrollIntoView: true,
+  });
+  editor.focus();
 }
 
 export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEditor({ value, onChange, onRun, schema }, ref) {
@@ -109,6 +129,12 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       { key: "Shift-Mod-Enter", run: () => (latest.current.onRun(true), true) },
       { key: "F5", run: () => (latest.current.onRun(true), true) },
       { key: "Mod-/", run: toggleComment },
+      { key: "Shift-Alt-f", run: () => {
+        const editor = view.current;
+        if (!editor) return false;
+        formatEditor(editor);
+        return true;
+      } },
     ]);
     view.current = new EditorView({
       parent: host.current,
@@ -163,6 +189,10 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       if (!editor) return;
       editor.dispatch(editor.state.replaceSelection(text));
       editor.focus();
+    },
+    format() {
+      const editor = view.current;
+      if (editor) formatEditor(editor);
     },
     goto(line: number, column: number) {
       const editor = view.current;

@@ -1,8 +1,9 @@
 # Releases Grafeno Studio and Grafeno Desktop when a tag like
 # v0.2.0 is pushed: the desktop installers for Windows (.exe, .msi)
 # and Linux (.deb, .rpm, .AppImage), the Studio's web build (.zip), each
-# with a .sha256 (and a .minisig when the minisign key is set). None
-# carries an engine: the engine is released from its own repository.
+# with a .sha256 (and a .minisig when the minisign key is set), and the
+# container image ghcr.io/<owner>/grafeno-studio. None carries an engine:
+# the engine is released from its own repository.
 #
 # Secrets, each optional:
 #   MINISIGN_SECRET_KEY        a minisign secret key (minisign -G -W)
@@ -130,6 +131,37 @@ jobs:
         with:
           name: windows
           path: out/*
+
+  # The container image (studio/docker): built for amd64 and arm64 and
+  # tested on a dispatch and on a tag; pushed to
+  # ghcr.io/<owner>/grafeno-studio as <version>, <major>.<minor> and latest
+  # on a tag only.
+  image:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and test
+        run: |
+          docker buildx build -f studio/docker/Dockerfile --platform linux/amd64 --load -t grafeno-studio:test studio
+          sh studio/docker/test-image.sh grafeno-studio:test
+      - name: Push
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${{ needs.check.outputs.version }}"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/grafeno-studio"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx build -f studio/docker/Dockerfile --platform linux/amd64,linux/arm64 \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$version" \
+            -t "$image:$version" -t "$image:${version%.*}" -t "$image:latest" --push studio
 
   publish:
     needs: [check, studio, linux, windows]

@@ -16,11 +16,11 @@ function isEdge(value: Json): value is { id: string; label: string; from: string
 }
 
 /** One value of a query result: nodes link to the explorer. */
-export function Cell({ value }: { value: Json }) {
+export function Cell({ value, onOpenNode }: { value: Json; onOpenNode?: (id: string) => void }) {
   if (value === null || value === undefined) return <span className="muted">null</span>;
   if (isNode(value)) {
     return (
-      <a href={`#/explorer/${value.id}`} title={value.id}>
+      <a href={`#/explorer/${value.id}`} title={value.id} onClick={onOpenNode ? (event) => { event.preventDefault(); onOpenNode(value.id); } : undefined}>
         <span className="dot" style={{ background: labelColor(value.labels[0] ?? "") }} /> {displayName(value)}{" "}
         <span className="muted small">:{value.labels.join(":")}</span>
       </a>
@@ -34,7 +34,7 @@ export function Cell({ value }: { value: Json }) {
         {value.map((item, index) => (
           <span key={index}>
             {index > 0 && ", "}
-            <Cell value={item} />
+            <Cell value={item} onOpenNode={onOpenNode} />
           </span>
         ))}
         ]
@@ -45,7 +45,7 @@ export function Cell({ value }: { value: Json }) {
   return <span>{String(value)}</span>;
 }
 
-export function ResultTable({ columns, rows }: { columns: string[]; rows: Json[][] }) {
+export function ResultTable({ columns, rows, onOpenNode }: { columns: string[]; rows: Json[][]; onOpenNode?: (id: string) => void }) {
   const wrap = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState({ top: 0, height: 600 });
   const [copied, setCopied] = useState<string | null>(null);
@@ -70,7 +70,16 @@ export function ResultTable({ columns, rows }: { columns: string[]; rows: Json[]
     <div
       className={virtual ? "table-wrap virtual-table-wrap" : "table-wrap"}
       ref={wrap}
-      onScroll={virtual ? (event) => setViewport((value) => ({ ...value, top: event.currentTarget.scrollTop })) : undefined}
+      onScroll={
+        virtual
+          ? (event) => {
+              // Read now: React runs the updater later, when the event's
+              // currentTarget is already null.
+              const top = event.currentTarget.scrollTop;
+              setViewport((value) => ({ ...value, top }));
+            }
+          : undefined
+      }
     >
       <table className={virtual ? "virtual-table" : undefined}>
         <thead>
@@ -88,7 +97,7 @@ export function ResultTable({ columns, rows }: { columns: string[]; rows: Json[]
             <tr key={index}>
               {row.map((value, column) => (
                 <td key={column} className="result-cell">
-                  <span className="result-cell-content"><Cell value={value} /></span>
+                  <span className="result-cell-content"><Cell value={value} onOpenNode={onOpenNode} /></span>
                   <button
                     className="result-cell-copy"
                     title="Copy value"

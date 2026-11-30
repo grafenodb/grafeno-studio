@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import type { Edge, Node, Trace, TraceEvent } from "@grafenodb/client";
-import { go } from "../api.ts";
+import { displayName, go } from "../api.ts";
 import { useStudio } from "../context.ts";
 import { Icon } from "../icons.tsx";
 import { MiniGraph } from "./MiniGraph.tsx";
@@ -16,12 +16,21 @@ function ids(event: TraceEvent): { nodes: string[]; edges: string[] } {
   }
 }
 
-function describe(event: TraceEvent): string {
+/** How records read in a step: a node by its name, a fact by its type,
+ * the id until they are loaded. */
+interface Names {
+  node: (id: string) => string;
+  edge: (id: string) => string;
+}
+
+const RAW_NAMES: Names = { node: (id) => id, edge: (id) => id };
+
+function describe(event: TraceEvent, names: Names = RAW_NAMES): string {
   switch (event.kind) {
-    case "anchor": return `Checked anchor ${event.node} via ${event.via}`;
-    case "expand": return `Followed ${event.edge ?? event.edges?.length + " edges"} from ${event.from} to ${event.to}`;
-    case "keep": return `Kept ${event.node}`;
-    case "drop": return `Dropped ${event.node ?? event.nodes?.join(", ") ?? event.edge ?? "candidate"}: ${event.condition ?? event.reason}`;
+    case "anchor": return `Checked anchor ${names.node(event.node)} via ${event.via}`;
+    case "expand": return `Followed ${event.edge ? names.edge(event.edge) : `${event.edges?.length ?? 0} facts`} from ${names.node(event.from)} to ${names.node(event.to)}`;
+    case "keep": return `Kept ${names.node(event.node)}`;
+    case "drop": return `Dropped ${event.node ? names.node(event.node) : event.nodes?.map(names.node).join(", ") ?? (event.edge ? names.edge(event.edge) : "candidate")}: ${event.condition ?? event.reason}`;
     case "row": return `Produced row ${event.index + 1}`;
   }
 }
@@ -94,6 +103,17 @@ export function TraceViewer({ trace }: { trace: Trace }) {
     return [[...nodes, ...edges]];
   }, [cursor, records, trace.events]);
 
+  const names = useMemo<Names>(() => ({
+    node: (id) => {
+      const node = records.nodes.get(id);
+      return node ? displayName(node) : id;
+    },
+    edge: (id) => {
+      const edge = records.edges.get(id);
+      return edge ? `:${edge.label}` : id;
+    },
+  }), [records]);
+
   const event = trace.events[cursor];
   const step = event ? trace.steps.find((item) => item.step === event.step) : undefined;
 
@@ -104,7 +124,7 @@ export function TraceViewer({ trace }: { trace: Trace }) {
         <MiniGraph rows={shown} onOpen={(id) => go("explorer", id)} />
         <div className="trace-now">
           <span className={`trace-kind ${event.kind}`}>{event.kind}</span>
-          <strong>{describe(event)}</strong>
+          <strong title={describe(event)}>{describe(event, names)}</strong>
           <span className="muted small">Step {event.step}: {step?.clause ?? "query"}</span>
         </div>
       </div>
@@ -117,7 +137,7 @@ export function TraceViewer({ trace }: { trace: Trace }) {
         {trace.cut && <span className="badge warning">Trace limit reached</span>}
       </div>
       <div className="trace-timeline">
-        {trace.events.map((item, index) => <button key={item.seq} className={index === cursor ? "active" : ""} onClick={() => { setPlaying(false); setCursor(index); }} title={describe(item)}><span>{item.seq}</span><i className={`trace-dot ${item.kind}`} /></button>)}
+        {trace.events.map((item, index) => <button key={item.seq} className={index === cursor ? "active" : ""} onClick={() => { setPlaying(false); setCursor(index); }} title={describe(item, names)}><span>{item.seq}</span><i className={`trace-dot ${item.kind}`} /></button>)}
       </div>
     </div>
   );

@@ -11,6 +11,37 @@ Each version says which engines it works with. It speaks to engines only
 through their HTTP API, checks each one on connecting (`GET /v1/about`),
 and hides what an engine lacks.
 
+## Unreleased
+
+- **Added**: a container image, `ghcr.io/<owner>/grafeno-studio`, pushed
+  with each release: the web build served by nginx as an unprivileged user
+  on port 8080; with `GRAFENO_URL`, the engine's routes (`/v1`, `/health`)
+  are passed to it, so the Studio and the engine share an origin. Checks
+  build and test it on every change.
+- **Added**: the script editor knows the engine's newer statements:
+  `SHOW SETTINGS`, `ALTER SERVER SET/RESET`, `SHOW MATCH RULES`, `CREATE
+  [OR REPLACE] MATCH RULE`, `TRAIN MATCH RULE`, `DROP MATCH RULE`, `CREATE
+  FUZZY INDEX`, `db.match`, `db.searchFuzzy` and the `text.*` functions,
+  with snippets for server settings, the maintenance window, a fuzzy
+  index, a probabilistic match rule with blocking passes, training it,
+  finding the same person and similar text.
+- **Added**: the script editor formats GQ, and its tabs can be reordered
+  by dragging and closed from a menu (this tab, the others, those to the
+  right).
+- **Changed**: the JSON view of a result gives each row as an object keyed
+  by its columns, not a list of values.
+- **Changed**: a walk (Record walk) shows each step with the names of its
+  nodes and the types of its facts instead of their ids, and its graph
+  keeps to its column instead of lying under the step and the controls.
+- **Changed**: connecting takes the server's address and token first;
+  signing in with an account is the other choice. A saved connection is
+  opened again when the Studio reloads. The Overview refreshes the
+  namespaces and their statistics on request and creates a namespace.
+- **Changed**: Grafeno Desktop on Windows shows the Studio's own menus
+  instead of the browser's context menu.
+- **Fixed**: scrolling a result of more than 300 rows left the screen
+  blank.
+
 ## 0.5.0 (2026-11-28)
 
 Storage and indexing, for engine 0.6.0's storage work.

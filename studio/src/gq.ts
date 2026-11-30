@@ -13,6 +13,7 @@ export const KEYWORDS = [
   "DROP", "SHOW", "FOR", "REQUIRE", "UNIQUE", "IF", "NAMESPACE", "COMMENT", "BEGIN", "COMMIT", "ROLLBACK",
   "READ", "ONLY", "FULLTEXT", "VECTOR", "EACH", "OPTIONS", "TYPED", "TRACE",
   "TRANSACTIONS", "OF", "ROWS", "ALTER", "INDEXING", "ALIAS", "ALIASES", "NAMESPACES",
+  "FUZZY", "SETTINGS", "SERVER", "RESET", "RULE", "RULES", "TRAIN", "EVENT", "SUBSCRIPTION", "SUBSCRIPTIONS",
 ];
 
 export const FUNCTIONS = [
@@ -24,6 +25,8 @@ export const FUNCTIONS = [
   "last", "length", "max", "min", "now", "properties", "range", "replace", "round", "split", "sqrt",
   "startNode", "substring", "sum", "time", "toFloat", "toInteger", "toLower", "toString", "toUpper", "trim",
   "type",
+  "text.similarity", "text.jaroWinkler", "text.jaro", "text.levenshtein", "text.damerau", "text.dice",
+  "text.jaccard", "text.lcs", "text.soundex", "text.phonetic", "text.normalize", "text.ngrams",
 ];
 
 export const PSEUDO_PROPERTIES = [
@@ -40,6 +43,9 @@ const PROCEDURES = [
   { label: "db.searchVectors", detail: "Search several vectors" },
   { label: "db.similar", detail: "Find nodes similar to a node" },
   { label: "temporal.series", detail: "Generate a temporal series" },
+  { label: "db.match", detail: "Records that may be the same, by the label's match rule" },
+  { label: "db.searchFuzzy", detail: "Similar texts through a fuzzy index" },
+  { label: "db.indexes", detail: "List the indexes" },
 ];
 
 export interface GqCompletionSchema {
@@ -51,6 +57,32 @@ export interface GqCompletionSchema {
 
 const KEYWORD_SET = new Set(KEYWORDS);
 const FUNCTION_SET = new Set(FUNCTIONS.map((name) => name.toLowerCase()));
+const CLAUSE_COMPLETIONS = [
+  "OPTIONAL MATCH", "ORDER BY", "DETACH DELETE", "CREATE INDEX", "CREATE FULLTEXT INDEX", "CREATE VECTOR INDEX",
+  "CREATE FUZZY INDEX", "SHOW SETTINGS", "ALTER SERVER SET", "ALTER SERVER RESET", "SHOW MATCH RULES",
+  "CREATE MATCH RULE FOR", "CREATE OR REPLACE MATCH RULE FOR", "TRAIN MATCH RULE FOR", "DROP MATCH RULE FOR",
+];
+
+/** The editor's lightweight lexical context, including the nearest open delimiter. */
+export function gqLexicalContext(source: string, offset: number): { protected: boolean; delimiter?: string } {
+  const stack: string[] = [];
+  let quote = "";
+  let comment = false;
+  for (let i = 0; i < offset; i += 1) {
+    const char = source[i];
+    if (comment) { if (char === "\n") comment = false; continue; }
+    if (quote) {
+      if (char === "\\" && quote !== "`") { i += 1; continue; }
+      if (char === quote) quote = "";
+      continue;
+    }
+    if (char === "/" && source[i + 1] === "/") { comment = true; i += 1; continue; }
+    if (char === "'" || char === '"' || char === "`") { quote = char; continue; }
+    if (char === "(" || char === "[" || char === "{") stack.push(char);
+    else if (char === ")" || char === "]" || char === "}") stack.pop();
+  }
+  return { protected: Boolean(quote || comment), delimiter: stack.at(-1) };
+}
 
 function algorithmCompletion(algorithm: NonNullable<GqCompletionSchema["algorithms"]>[number]) {
   const label = algorithm.name.startsWith("algo.") ? algorithm.name : `algo.${algorithm.name}`;
@@ -122,14 +154,16 @@ export const gqLanguage = StreamLanguage.define<State>({
 /** Completion for GQ syntax plus the connected namespace and engine capabilities. */
 export function gqCompletion(schema: () => GqCompletionSchema) {
   return (context: CompletionContext): CompletionResult | null => {
+    const document = context.state.doc.toString();
+    if (gqLexicalContext(document, context.pos).protected) return null;
     const label = context.matchBefore(/:[A-Za-z_]\w*|:/);
-    if (label) {
+    if (label && ["(", "["].includes(gqLexicalContext(document, label.from).delimiter ?? "")) {
       const { labels, edgeLabels } = schema();
       return {
         from: label.from + 1,
         options: [
-          ...labels.map((name) => ({ label: name, type: "type", detail: "node label" })),
-          ...edgeLabels.map((name) => ({ label: name, type: "type", detail: "edge label" })),
+          ...[...new Set(labels)].map((name) => ({ label: name, type: "type", detail: "node label" })),
+          ...[...new Set(edgeLabels.filter((name) => !labels.includes(name)))].map((name) => ({ label: name, type: "type", detail: "edge label" })),
         ],
         validFor: /^\w*$/,
       };
@@ -157,7 +191,6 @@ export function gqCompletion(schema: () => GqCompletionSchema) {
       }
       const dot = qualified.text.lastIndexOf(".");
       const inferred = new Set(available.properties ?? []);
-      const document = context.state.doc.toString();
       for (const match of document.matchAll(/[{,]\s*([A-Za-z_]\w*)\s*:/g)) inferred.add(match[1]);
       for (const match of document.matchAll(/\b[A-Za-z_]\w*\.([A-Za-z_]\w*)/g)) inferred.add(match[1]);
       return {
@@ -169,12 +202,19 @@ export function gqCompletion(schema: () => GqCompletionSchema) {
         validFor: /^@?\w*$/,
       };
     }
-    const word = context.matchBefore(/\w+/);
+    const word = context.matchBefore(/\w*/);
     if (!word || (word.from === word.to && !context.explicit)) return null;
+    const variables = new Set<string>();
+    for (const match of document.matchAll(/\(([A-Za-z_]\w*)|\[([A-Za-z_]\w*)\b|\bAS\s+([A-Za-z_]\w*)/gi)) {
+      const name = match[1] ?? match[2] ?? match[3];
+      if (name && !KEYWORD_SET.has(name.toUpperCase())) variables.add(name);
+    }
     return {
       from: word.from,
       options: [
         ...KEYWORDS.map((name) => ({ label: name, type: "keyword" })),
+        ...CLAUSE_COMPLETIONS.map((name) => ({ label: name, type: "keyword" })),
+        ...[...variables].map((name) => ({ label: name, type: "variable" })),
         ...FUNCTIONS.map((name) => ({ label: name, type: "function", apply: `${name}(` })),
         ...PROCEDURES.map((procedure) => ({ ...procedure, type: "function", apply: `${procedure.label}(` })),
         ...(schema().algorithms ?? []).map(algorithmCompletion),

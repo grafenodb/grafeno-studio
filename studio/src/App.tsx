@@ -470,6 +470,11 @@ export function App() {
     return [workspaceDocument(initial.view, readSetting("grafeno.studio.namespace", "") || "default", initial.param)];
   });
   const [activeDocument, setActiveDocument] = useState(() => documents[0].id);
+  const [tabMenu, setTabMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [draggingTab, setDraggingTab] = useState<string | null>(null);
+  const [dropTab, setDropTab] = useState<{ id: string; after: boolean } | null>(null);
+  const tabDrag = useRef<{ id: string; x: number; y: number; moved: boolean } | null>(null);
+  const suppressTabClick = useRef(false);
   const [loadedWorkspace, setLoadedWorkspace] = useState("");
   const [schema, setSchema] = useState<Studio["schema"]>({ labels: {}, edgeLabels: {} });
   const [revision, setRevision] = useState(0);
@@ -533,6 +538,8 @@ export function App() {
         .session()
         .then((session) => {
           if (!session) {
+            const saved = loadConnection();
+            if (saved) return connect(saved);
             setChecking(false);
             return;
           }
@@ -740,6 +747,30 @@ export function App() {
     if (id === activeDocument) activateDocument(remaining[Math.min(index, remaining.length - 1)]);
   }, [documents, activeDocument, current, activateDocument]);
 
+  const closeDocuments = useCallback((remaining: WorkspaceDocument[]) => {
+    const next = remaining.length ? remaining : [workspaceDocument("overview", current)];
+    setDocuments(next);
+    if (!next.some((document) => document.id === activeDocument)) activateDocument(next[0]);
+  }, [activeDocument, activateDocument, current]);
+
+  useEffect(() => {
+    if (!tabMenu) return;
+    const dismiss = () => setTabMenu(null);
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest(".tab-context-menu")) return;
+      dismiss();
+    };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") dismiss(); };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("blur", dismiss);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", dismiss);
+    };
+  }, [tabMenu]);
+
   useEffect(() => {
     const onDocumentKey = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey)) return;
@@ -853,7 +884,15 @@ export function App() {
             <Icon name="logout" size={14} />
             <span>{sessionLabel}</span>
           </button>
-          <nav className="toolbar-nav" aria-label="Studio tools">
+          <nav
+            className="toolbar-nav"
+            aria-label="Studio tools"
+            onWheel={(event) => {
+              if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || event.currentTarget.scrollWidth <= event.currentTarget.clientWidth) return;
+              event.currentTarget.scrollLeft += event.deltaY;
+              event.preventDefault();
+            }}
+          >
             {VIEWS.filter((item) => !item.needs || studio.supports(item.needs)).map((item) => (
               <a key={item.id} href={`#/${item.id}`} className={item.id === view ? "toolbar-item active" : "toolbar-item"} title={item.hint}>
                 <Icon name={item.icon} size={20} />
@@ -970,7 +1009,77 @@ export function App() {
               ? `Node ${document.param.slice(0, 8)}`
               : definition.title;
             return (
-              <div key={document.id} className={selected ? "workspace-tab active" : "workspace-tab"}>
+              <div
+                key={document.id}
+                data-document-id={document.id}
+                className={`workspace-tab${selected ? " active" : ""}${draggingTab === document.id ? " dragging" : ""}${dropTab?.id === document.id ? (dropTab.after ? " drop-after" : " drop-before") : ""}`}
+                onPointerDown={(event) => {
+                  if (event.button !== 0 || documents.length < 2 || (event.target as HTMLElement).closest(".workspace-tab-close")) return;
+                  tabDrag.current = { id: document.id, x: event.clientX, y: event.clientY, moved: false };
+                  event.currentTarget.querySelector<HTMLElement>(".workspace-tab-target")?.setPointerCapture(event.pointerId);
+                }}
+                onPointerMove={(event) => {
+                  const drag = tabDrag.current;
+                  if (!drag || drag.id !== document.id) return;
+                  if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
+                  drag.moved = true;
+                  setDraggingTab(drag.id);
+                  const strip = event.currentTarget.parentElement;
+                  if (strip) {
+                    const bounds = strip.getBoundingClientRect();
+                    if (event.clientX < bounds.left + 24) strip.scrollLeft -= 12;
+                    else if (event.clientX > bounds.right - 24) strip.scrollLeft += 12;
+                  }
+                  const target = window.document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>(".workspace-tab");
+                  if (!target || target.dataset.documentId === drag.id) {
+                    setDropTab(null);
+                    return;
+                  }
+                  const box = target.getBoundingClientRect();
+                  const after = event.clientX >= box.left + box.width / 2;
+                  setDropTab((value) => value?.id === target.dataset.documentId && value?.after === after ? value : { id: target.dataset.documentId!, after });
+                }}
+                onPointerUp={(event) => {
+                  const drag = tabDrag.current;
+                  if (!drag || drag.id !== document.id) return;
+                  event.currentTarget.querySelector<HTMLElement>(".workspace-tab-target")?.releasePointerCapture(event.pointerId);
+                  tabDrag.current = null;
+                  if (drag.moved) {
+                    suppressTabClick.current = true;
+                    window.setTimeout(() => { suppressTabClick.current = false; }, 0);
+                    const target = window.document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>(".workspace-tab");
+                    if (target && target.dataset.documentId !== drag.id) {
+                      const box = target.getBoundingClientRect();
+                      const after = event.clientX >= box.left + box.width / 2;
+                      setDocuments((list) => {
+                        const from = list.findIndex((item) => item.id === drag.id);
+                        const to = list.findIndex((item) => item.id === target.dataset.documentId);
+                        if (from < 0 || to < 0) return list;
+                        const reordered = list.filter((item) => item.id !== drag.id);
+                        reordered.splice(to - (from < to ? 1 : 0) + Number(after), 0, list[from]);
+                        return reordered;
+                      });
+                    }
+                  }
+                  setDraggingTab(null);
+                  setDropTab(null);
+                }}
+                onPointerCancel={() => { tabDrag.current = null; setDraggingTab(null); setDropTab(null); }}
+                onClickCapture={(event) => {
+                  if (!suppressTabClick.current) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  suppressTabClick.current = false;
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setTabMenu({
+                    id: document.id,
+                    x: Math.min(event.clientX, window.innerWidth - 215),
+                    y: Math.min(event.clientY, window.innerHeight - 175),
+                  });
+                }}
+              >
                 <button
                   className="workspace-tab-target"
                   role="tab"
@@ -990,6 +1099,24 @@ export function App() {
             );
           })}
         </div>
+        {tabMenu && documents.some((document) => document.id === tabMenu.id) && (
+          <div
+            className="tab-context-menu menu"
+            role="menu"
+            aria-label="Tab actions"
+            style={{ left: Math.max(4, tabMenu.x), top: Math.max(4, tabMenu.y) }}
+            onContextMenu={(event) => event.preventDefault()}
+          >
+            <button className="menu-item" role="menuitem" onClick={() => { closeDocument(tabMenu.id); setTabMenu(null); }}>Close tab</button>
+            <button className="menu-item" role="menuitem" disabled={documents.length < 2} onClick={() => { closeDocuments(documents.filter((document) => document.id === tabMenu.id)); setTabMenu(null); }}>Close other tabs</button>
+            <button className="menu-item" role="menuitem" disabled={documents.findIndex((document) => document.id === tabMenu.id) === documents.length - 1} onClick={() => {
+              closeDocuments(documents.slice(0, documents.findIndex((document) => document.id === tabMenu.id) + 1));
+              setTabMenu(null);
+            }}>Close tabs to the right</button>
+            <div className="menu-sep" />
+            <button className="menu-item" role="menuitem" onClick={() => { closeDocuments([]); setTabMenu(null); }}>Close all tabs</button>
+          </div>
+        )}
         <main className={layout}>
           {view === "overview" && <OverviewView />}
           {view === "explorer" && <ExplorerView selected={route.param} />}

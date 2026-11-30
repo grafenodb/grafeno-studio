@@ -49,8 +49,7 @@ export function StartView({
   const [url, setUrl] = useState(saved?.url ?? LOCAL_SERVICE);
   const [token, setToken] = useState(saved?.token ?? "");
   const [remember, setRemember] = useState(saved !== null);
-  // After the address and token are checked: an administrator signs in
-  // (or, on a server with no accounts yet, the first one is made).
+  // Account sign-in is optional after checking the server token.
   const [admin, setAdmin] = useState<AdminStep | null>(null);
   const [checking, setChecking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -91,8 +90,8 @@ export function StartView({
     }
   };
 
-  // First the address and the token: the engine must answer and accept it.
-  const connectTo = async (server: { name?: string; url: string; token: string }, keep: boolean) => {
+  // Check the server token, then enter directly or sign in with an account.
+  const connectTo = async (server: { name?: string; url: string; token: string }, keep: boolean, mode: "token" | "account" = "token") => {
     const clean = memberUrls(server.url).join(",");
     const candidate = { url: clean, token: server.token.trim() };
     setProblem(null);
@@ -100,8 +99,7 @@ export function StartView({
     try {
       const { about } = await probe(candidate);
       if (keep) setServers(saveServer({ name: server.name?.trim() || clean, url: clean, token: server.token }));
-      if (!candidate.token && about.auth.open) {
-        // An open server (no token, no accounts): nothing to sign in to.
+      if (mode === "token") {
         onConnect(candidate, keep);
         return;
       }
@@ -249,16 +247,21 @@ export function StartView({
                 <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://127.0.0.1:7810" required />
               </label>
               <label className="field">
-                Token or key <span className="hint">grafeno config token, on the server; an administrator signs in next</span>
+                Token or key <span className="hint">grafeno config token, on the server</span>
                 <input value={token} onChange={(e) => setToken(e.target.value)} type="password" autoComplete="off" />
               </label>
               <label className="check small">
                 <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
                 Keep it in the list
               </label>
-              <button type="submit" disabled={unavailable || checking}>
-                <Icon name="link" /> {checking ? "Checking…" : "Connect"}
-              </button>
+              <div className="row">
+                <button className="primary" type="submit" disabled={unavailable || checking}>
+                  <Icon name="link" /> {checking ? "Checking…" : "Connect with token"}
+                </button>
+                <button type="button" disabled={unavailable || checking} onClick={() => void connectTo({ name, url, token }, remember, "account")}>
+                  Sign in with account…
+                </button>
+              </div>
             </form>
           </section>
         </div>
@@ -276,12 +279,7 @@ interface AdminStep {
   version: string;
 }
 
-/**
- * The second step of connecting to a server, once its token is checked:
- * an administrator (a superuser) signs in with a name and a password, and
- * the window works as that account. A server with no accounts yet gets its
- * first administrator, made with the token.
- */
+/** Account sign-in, chosen after the server token is checked. */
 function AdminSignIn({
   step,
   onBack,
@@ -367,16 +365,6 @@ function AdminSignIn({
       <div className="row">
         <button type="button" className="ghost" onClick={onBack} disabled={busy}>
           Back
-        </button>
-        <button
-          type="button"
-          className="ghost"
-          style={{ marginLeft: "auto" }}
-          disabled={busy}
-          title="Work with the token's rights (the server's owner), without an account"
-          onClick={() => onConnect(step.connection)}
-        >
-          Continue with the token only
         </button>
       </div>
     </form>

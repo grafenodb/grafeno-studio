@@ -32,6 +32,17 @@ jobs:
       - name: Type-check and build the Studio
         run: npm run build --prefix studio
 
+  image:
+    name: Container image
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -f studio/docker/Dockerfile -t grafeno-studio:test studio
+      - name: Test the image
+        run: sh studio/docker/test-image.sh grafeno-studio:test
+
   desktop:
     name: Desktop app against the engine
     runs-on: ubuntu-22.04

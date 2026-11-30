@@ -39,6 +39,30 @@ npm run build --prefix studio
 `studio/dist` can be hosted on any static web server; start the engine with
 `--cors-origin <that origin>` so the browser may call it.
 
+### In a container
+
+Each release pushes the image `ghcr.io/grafenodb/grafeno-studio`
+(`<version>`, `<major>.<minor>`, `latest`): the web build served by nginx,
+as an unprivileged user, on port 8080. With `GRAFENO_URL`, nginx passes the
+engine's routes (`/v1`, `/health`) to it, so the Studio and the engine share
+an origin and the engine needs no CORS setting:
+
+```bash
+docker run -d --name grafeno-studio -p 8080:8080 \
+  -e GRAFENO_URL=http://grafeno:7810 ghcr.io/grafenodb/grafeno-studio
+```
+
+Without `GRAFENO_URL`, the Studio asks for the engine's address and the
+engine needs `--cors-origin` with the Studio's origin. To build the image:
+
+```bash
+docker build -f studio/docker/Dockerfile -t grafeno-studio studio
+```
+
+```bash
+sh studio/docker/test-image.sh grafeno-studio
+```
+
 ## Tests
 
 ```bash
@@ -55,7 +79,8 @@ The desktop app's tests run against a real engine binary.
 
 Grafeno Studio and Grafeno Desktop are released together, apart from the
 engine, by tags `v<version>` (`.github/workflows/release.yml`):
-the desktop installers for Windows and Linux and the Studio's web build.
+the desktop installers for Windows and Linux, the Studio's web build and
+its container image.
 What each version changes, and which engines it works with, is in
 [CHANGELOG.md](CHANGELOG.md). `.github/workflows/installers.yml` installs
 the desktop app on clean machines, alone and beside the engine:

@@ -11,8 +11,15 @@ Each version says which engines it works with. It speaks to engines only
 through their HTTP API, checks each one on connecting (`GET /v1/about`),
 and hides what an engine lacks.
 
-## Unreleased
+## 0.6.0 (2026-11-29)
 
+The script editor for engine 0.7.0's statements, a container image, and
+fixes to results and walks.
+
+- **Works with**: Grafeno engines of HTTP API version 1, from engine 0.1.0,
+  as before. The statements its editor completes and its snippets show
+  (server settings, match rules, their training and blocking) need
+  engine 0.7.0; older engines answer them with an error.
 - **Added**: a container image, `ghcr.io/<owner>/grafeno-studio`, pushed
   with each release: the web build served by nginx as an unprivileged user
   on port 8080; with `GRAFENO_URL`, the engine's routes (`/v1`, `/health`)

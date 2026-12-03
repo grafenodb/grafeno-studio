@@ -6077,3 +6077,160 @@ button.primary {
 .sidebar-pane-heading .sidebar-add {
   margin-left: -4px;
 }
+
+/* Live traversal: the walked part of the graph, glowing as it is walked. */
+.live-view {
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.live-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.live-head h1 {
+  margin: 0 0 4px;
+}
+
+.live-head p {
+  margin: 0;
+  max-width: 70ch;
+}
+
+.live-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.live-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  margin-right: var(--space-2);
+}
+
+.live-status:not(.watching) .live-dot {
+  background: var(--muted);
+  box-shadow: none;
+  animation: none;
+}
+
+.live-stage {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 28%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--panel-solid);
+}
+
+.live-canvas {
+  position: relative;
+  min-height: 320px;
+  border-right: 1px solid var(--border);
+}
+
+.live-canvas canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.live-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+  text-align: center;
+  pointer-events: none;
+}
+
+.live-side {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.live-counts {
+  display: flex;
+  gap: var(--space-3);
+  padding: 10px var(--space-3);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.live-counts strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.live-counts .live-lost strong {
+  color: var(--danger);
+}
+
+.live-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 8px var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.live-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.live-feed {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.live-feed li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  padding: 6px var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.live-source-name {
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.live-feed-count {
+  flex-basis: 100%;
+}
+
+@media (max-width: 760px) {
+  .live-stage {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(320px, 1fr) minmax(200px, 40%);
+  }
+
+  .live-canvas {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+}

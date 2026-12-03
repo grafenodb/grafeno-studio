@@ -151,6 +151,9 @@ export class GraphEngine {
   private dpr = 1;
   private selected = new Set<string>();
   private selectedEdge: string | null = null;
+  /** Live traversal: how brightly each node and edge glows (0–1). */
+  private pulsedNodes = new Map<string, number>();
+  private pulsedEdges = new Map<string, number>();
   private hover: Target = { kind: "canvas" };
   private drag: Drag = { kind: "none" };
   private frame = 0;
@@ -283,6 +286,16 @@ export class GraphEngine {
       this.fitted = true;
       this.pendingFit = true;
     }
+    this.request();
+  }
+
+  /**
+   * Lights nodes and edges just walked (live traversal), each from 0 to 1;
+   * drawn over the graph at once, nothing moves.
+   */
+  pulse(nodes: Map<string, number>, edges: Map<string, number>): void {
+    this.pulsedNodes = nodes;
+    this.pulsedEdges = edges;
     this.request();
   }
 
@@ -974,8 +987,42 @@ export class GraphEngine {
     }
     ctx.globalAlpha = 1;
 
+    this.drawPulses();
     this.drawLabels(lit, focus);
     this.drawOverlays();
+  }
+
+  /** The glow of what was just walked: brighter edges, and a ring and halo on nodes. */
+  private drawPulses(): void {
+    if (this.pulsedNodes.size === 0 && this.pulsedEdges.size === 0) return;
+    const { ctx, palette } = this;
+    const { x, y, k } = this.transform;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(k, k);
+    ctx.strokeStyle = palette.accent;
+    ctx.fillStyle = palette.accent;
+    for (const [id, level] of this.pulsedEdges) {
+      const edge = this.edgeById.get(id);
+      if (!edge) continue;
+      ctx.globalAlpha = 0.25 + 0.75 * level;
+      ctx.lineWidth = (1.2 + 3 * level) / Math.sqrt(k);
+      this.drawEdge(edge);
+    }
+    for (const [id, level] of this.pulsedNodes) {
+      const node = this.byId.get(id);
+      if (!node || node.x === undefined || node.y === undefined) continue;
+      ctx.globalAlpha = 0.28 * level;
+      ctx.beginPath();
+      ctx.arc(node.x, node.y, node.size * (2.2 + 1.4 * level), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.35 + 0.65 * level;
+      ctx.lineWidth = (1 + 1.6 * level) / k;
+      hexagon(ctx, node.x, node.y, node.size + 5 / k);
+      ctx.stroke();
+    }
+    ctx.restore();
+    ctx.globalAlpha = 1;
   }
 
   /** Interaction detail kept in the 2D overlay above the large WebGL graph. */

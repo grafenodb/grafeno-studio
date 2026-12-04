@@ -27,6 +27,18 @@ and hides what an engine lacks.
   Studio's own requests are quiet, so it does not watch itself. Needs
   `read` and `schema` in the namespace. Not in Grafeno Desktop yet: its
   requests go through the app, which does not stream.
+- **Changed**: Live shows who did each walk (the agent an MCP server works
+  as, else the account), each in its own color, with a filter per agent;
+  hyperedges read are walked from the hyperedge to each participant; and
+  what writes make is seen forming: a node made spreads rings, and a fact
+  or hyperedge made grows from one node to the other (engines that send
+  `new_node`, `new_edge` and `new_hyper`).
+- **Changed**: hyperedges are part of the Graph view; the Hyperedges view
+  is gone (its links open the Graph view on the hyperedge). **List** finds
+  a hyperedge by label and draws it with its participants; with two nodes
+  or more selected, **Relate them in a hyperedge…** creates one, a role for
+  each; the inspector shows a selected hyperedge, to end, retract or
+  delete it.
 
 
 ## 0.6.0 (2026-11-29)

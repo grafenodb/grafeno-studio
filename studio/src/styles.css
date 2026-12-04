@@ -6152,3 +6152,44 @@ button.primary {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Hyperedges in the Graph view: the list to draw one, and the form that
+   relates the nodes selected. */
+.graph-hyper-menu {
+  max-height: min(70vh, 520px);
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.graph-hyper-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: auto;
+  display: grid;
+  gap: 2px;
+}
+
+.graph-hyper-list button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.graph-hyper-draft {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.graph-live-who {
+  font-weight: 600;
+}
+
+.graph-live-made {
+  color: var(--accent);
+}

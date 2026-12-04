@@ -50,6 +50,10 @@ export interface WalkToken {
   from: string;
   to: string;
   t: number;
+  /** A connection being made (drawn as it grows) rather than walked. */
+  made?: boolean;
+  /** Its color (whose work it is); the accent when not given. */
+  color?: string;
 }
 
 export type Target = { kind: "node"; id: string } | { kind: "edge"; id: string } | { kind: "canvas" };
@@ -163,6 +167,8 @@ export class GraphEngine {
   private pulsedNodes = new Map<string, number>();
   private pulsedEdges = new Map<string, number>();
   private tokens: WalkToken[] = [];
+  /** Nodes just made (live traversal): 1 when made, fading to 0. */
+  private born = new Map<string, number>();
   private hover: Target = { kind: "canvas" };
   private drag: Drag = { kind: "none" };
   private frame = 0;
@@ -302,10 +308,11 @@ export class GraphEngine {
    * Lights nodes and edges just walked (live traversal), each from 0 to 1,
    * and draws the walkers still on their way; nothing in the layout moves.
    */
-  pulse(nodes: Map<string, number>, edges: Map<string, number>, tokens: WalkToken[] = []): void {
+  pulse(nodes: Map<string, number>, edges: Map<string, number>, tokens: WalkToken[] = [], born = new Map<string, number>()): void {
     this.pulsedNodes = nodes;
     this.pulsedEdges = edges;
     this.tokens = tokens;
+    this.born = born;
     this.request();
   }
 
@@ -1004,7 +1011,7 @@ export class GraphEngine {
 
   /** The glow of what was just walked: brighter edges, and a ring and halo on nodes. */
   private drawPulses(): void {
-    if (this.pulsedNodes.size === 0 && this.pulsedEdges.size === 0 && this.tokens.length === 0) return;
+    if (this.pulsedNodes.size === 0 && this.pulsedEdges.size === 0 && this.tokens.length === 0 && this.born.size === 0) return;
     const { ctx, palette } = this;
     const { x, y, k } = this.transform;
     ctx.save();
@@ -1030,6 +1037,22 @@ export class GraphEngine {
       ctx.lineWidth = (1 + 1.6 * level) / k;
       hexagon(ctx, node.x, node.y, node.size + 5 / k);
       ctx.stroke();
+    }
+    // A node just made: rings that spread out from it.
+    for (const [id, level] of this.born) {
+      const node = this.byId.get(id);
+      if (!node || node.x === undefined || node.y === undefined) continue;
+      const spread = 1 - level;
+      for (const ring of [0, 0.35]) {
+        const at = spread - ring;
+        if (at < 0) continue;
+        ctx.globalAlpha = Math.max(0, 0.85 * (1 - at));
+        ctx.strokeStyle = palette.accent;
+        ctx.lineWidth = 2.4 / k;
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, node.size + 4 + at * node.size * 3.2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
     for (const token of this.tokens) this.drawToken(token);
     ctx.restore();
@@ -1059,11 +1082,28 @@ export class GraphEngine {
     const t = token.t * token.t * (3 - 2 * token.t);
     const head = this.along(token, t);
     if (!head) return;
+    const color = token.color ?? palette.accent;
     const samples = 16;
     ctx.globalAlpha = 0.9;
-    ctx.strokeStyle = palette.accent;
-    ctx.lineWidth = 3 / Math.sqrt(k);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = (token.made ? 3.6 : 3) / Math.sqrt(k);
     ctx.lineCap = "round";
+    // A connection being made: what is left of it is still a faint dashed
+    // line, and it grows from its start.
+    if (token.made) {
+      ctx.save();
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 1.2 / Math.sqrt(k);
+      ctx.setLineDash([4 / k, 4 / k]);
+      ctx.beginPath();
+      for (let i = 0; i <= samples; i++) {
+        const point = this.along(token, t + ((1 - t) * i) / samples)!;
+        if (i === 0) ctx.moveTo(point.x, point.y);
+        else ctx.lineTo(point.x, point.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
     ctx.beginPath();
     for (let i = 0; i <= samples; i++) {
       const point = this.along(token, (t * i) / samples)!;
@@ -1076,14 +1116,14 @@ export class GraphEngine {
     for (let i = 1; i <= 4; i++) {
       const back = this.along(token, Math.max(0, t - i * 0.05));
       if (!back) continue;
-      ctx.globalAlpha = 0.45 * (1 - i / 5);
-      ctx.fillStyle = palette.accent;
+      ctx.globalAlpha = (token.made ? 0 : 0.45) * (1 - i / 5);
+      ctx.fillStyle = color;
       ctx.beginPath();
       ctx.arc(back.x, back.y, radius * (1 - i * 0.15), 0, Math.PI * 2);
       ctx.fill();
     }
     const glow = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, radius * 3.2);
-    glow.addColorStop(0, palette.accent);
+    glow.addColorStop(0, color);
     glow.addColorStop(1, "transparent");
     ctx.globalAlpha = 0.55;
     ctx.fillStyle = glow;
@@ -1091,7 +1131,7 @@ export class GraphEngine {
     ctx.arc(head.x, head.y, radius * 3.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 0.95;
-    ctx.fillStyle = palette.accent;
+    ctx.fillStyle = color;
     ctx.beginPath();
     ctx.arc(head.x, head.y, radius, 0, Math.PI * 2);
     ctx.fill();

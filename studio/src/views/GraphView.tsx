@@ -11,7 +11,7 @@ import { type EdgeInput, GraphEngine, type NodeInput, type Target } from "../gra
 import { loadExpandedGraph } from "../graph/expansion.ts";
 import { cssVar, enginePalette, useThemeVersion } from "../graph/theme.ts";
 import { Icon, type IconName } from "../icons.tsx";
-import { type LiveBatch, QUIET_HEADER, WalkPlayer, liveUrl, parseEvents, walked } from "../live.ts";
+import { HYPER, type LiveBatch, QUIET_HEADER, WalkPlayer, hyperLink, liveUrl, made, parseEvents, walked, whoOf } from "../live.ts";
 import { useTask } from "../ui.tsx";
 
 /** Radius of a node, and of one whose neighbors are shown. */
@@ -48,8 +48,6 @@ type Analysis = { values: Map<string, number>; groups: number; max: number };
 type Menu = { x: number; y: number; target: Target; nodes: string[] };
 
 const CLUSTER = "cluster:";
-/** A hyperedge drawn as a small node joined to its participants. */
-const HYPER = "hyperedge:";
 /** Hyperedges read for the nodes drawn, at most. */
 const MAX_HYPEREDGES = 500;
 
@@ -60,9 +58,26 @@ interface FeedEntry {
   key: number;
   at: Date;
   source: string;
-  by?: string;
+  /** The agent (or account) whose work it was. */
+  who?: string;
   nodes: number;
   edges: number;
+  /** What it made: nodes, facts and hyperedges. */
+  made: { nodes: number; edges: number; hyperedges: number };
+}
+
+/** A color per agent (or account), the same for a name every time. */
+function whoColor(who: string | undefined): string | undefined {
+  if (!who) return undefined;
+  let hash = 0;
+  for (const char of who) hash = (hash * 31 + char.charCodeAt(0)) | 0;
+  return cssVar(`--series-${(Math.abs(hash) % 8) + 1}`);
+}
+
+/** A hyperedge being made from the nodes selected: its label and a role for each. */
+interface Draft {
+  label: string;
+  roles: Record<string, string>;
 }
 
 type LiveStatus = "off" | "connecting" | "watching" | "error";
@@ -92,12 +107,20 @@ export function GraphView({ seed }: { seed?: string }) {
   const filterMenu = useRef<HTMLDivElement>(null);
   const engine = useRef<GraphEngine | null>(null);
   const rootRequest = useRef(0);
-  const [expanded, setExpanded] = useState<string[]>(seed ? [seed] : []);
+  // A seed may be a hyperedge (`hyperedge:<id>`): its participants are drawn.
+  const seedNode = seed && !seed.startsWith(HYPER) ? seed : undefined;
+  const [expanded, setExpanded] = useState<string[]>(seedNode ? [seedNode] : []);
   const [nodes, setNodes] = useState(new Map<string, Node>());
   const [edges, setEdges] = useState(new Map<string, Edge>());
   const [hidden, setHidden] = useState(new Set<string>());
   const [collapsed, setCollapsed] = useState(new Set<number>());
   const [selected, setSelected] = useState<string[]>(seed ? [seed] : []);
+  const [hyperOpen, setHyperOpen] = useState(false);
+  const [hyperList, setHyperList] = useState<HyperEdge[]>([]);
+  const [hyperLabel, setHyperLabel] = useState("");
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const hyperBox = useRef<HTMLDivElement>(null);
+  const hyperMenu = useRef<HTMLDivElement>(null);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [search, setSearch] = useState("");
@@ -124,6 +147,7 @@ export function GraphView({ seed }: { seed?: string }) {
   const [feed, setFeed] = useState<FeedEntry[]>([]);
   const [liveCounts, setLiveCounts] = useState({ walks: 0, steps: 0, lost: 0 });
   const [sources, setSources] = useState<string[]>([]);
+  const [agents, setAgents] = useState<string[]>([]);
   const [mutedSources, setMutedSources] = useState(new Set<string>());
   const muted = useRef(mutedSources);
   muted.current = mutedSources;
@@ -132,8 +156,9 @@ export function GraphView({ seed }: { seed?: string }) {
   /** Nodes and facts walks brought in, kept when the expansion loads again. */
   const liveNodes = useRef(new Map<string, Node>());
   const liveEdges = useRef(new Map<string, Edge>());
-  const known = useRef({ nodes, edges });
-  known.current = { nodes, edges };
+  const liveHyperedges = useRef(new Map<string, HyperEdge>());
+  const known = useRef({ nodes, edges, hyperedges });
+  known.current = { nodes, edges, hyperedges };
   const drawnIds = useRef(new Set<string>());
 
   const expand = useCallback((id: string) => {
@@ -174,7 +199,7 @@ export function GraphView({ seed }: { seed?: string }) {
         },
         open: (id) => {
           if (id.startsWith(HYPER)) {
-            go("hyperedges", id.slice(HYPER.length));
+            created.select([id]);
           } else if (id.startsWith(CLUSTER)) {
             const group = Number(id.slice(CLUSTER.length));
             latest.current.setCollapsed((current) => new Set([...current].filter((c) => c !== group)));
@@ -261,7 +286,7 @@ export function GraphView({ seed }: { seed?: string }) {
       .query(`MATCH (n) WHERE n.@id IN $ids MATCH HYPEREDGE h [(n)] RETURN DISTINCT h LIMIT ${MAX_HYPEREDGES}`, { ids })
       .then((result) => {
         if (!current) return;
-        const found = new Map<string, HyperEdge>();
+        const found = new Map<string, HyperEdge>(liveHyperedges.current);
         for (const row of result.rows as [HyperEdge][]) if (row[0]?.participants) found.set(row[0].id, row[0]);
         setHyperedges(found);
       })
@@ -367,9 +392,12 @@ export function GraphView({ seed }: { seed?: string }) {
       if (new Set(ends.map((end) => end.place)).size < 2) continue;
       const id = `${HYPER}${hyperedge.id}`;
       out.push({ id, name: hyperedge.label, color: cssVar("--accent"), size: 6 });
-      ends.forEach((end, index) => {
-        links.push({ id: `${id}/${index}`, from: id, to: end.place, label: end.participant.role ?? "", ended: hyperedge.valid_to !== null && hyperedge.valid_to <= now });
-      });
+      // One line to each place, named by the roles played there.
+      const roles = new Map<string, string[]>();
+      for (const end of ends) roles.set(end.place, [...(roles.get(end.place) ?? []), ...(end.participant.role ? [end.participant.role] : [])]);
+      for (const [place, named] of roles) {
+        links.push({ id: hyperLink(hyperedge.id, place), from: id, to: place, label: named.join(", "), ended: hyperedge.valid_to !== null && hyperedge.valid_to <= now });
+      }
     }
     return { nodes: out, edges: links };
     // The theme changes the series colors, read from CSS.
@@ -385,17 +413,30 @@ export function GraphView({ seed }: { seed?: string }) {
   /** Brings in what a walk reaches that is not loaded yet, read quietly. */
   const bringIn = useCallback(
     async (batch: LiveBatch) => {
-      const { nodes: ids, edges: edgeIds } = walked(batch);
+      const { nodes: ids, edges: edgeIds, hyperedges: hyperIds } = walked(batch);
       const nodesMissing = ids.filter((id) => !known.current.nodes.has(id)).slice(0, 300);
       const edgesMissing = edgeIds.filter((id) => !known.current.edges.has(id)).slice(0, 300);
-      if (nodesMissing.length === 0 && edgesMissing.length === 0) return false;
+      // Hyperedges are read one by one (quietly: this view is watching).
+      const hyperMissing = hyperIds.filter((id) => !known.current.hyperedges.has(id)).slice(0, 50);
+      let grew = false;
+      if (hyperMissing.length > 0) {
+        const graph = client.namespace(namespace);
+        const found = await Promise.all(hyperMissing.map((id) => graph.getHyperedge(id).catch(() => null)));
+        for (const hyperedge of found) {
+          if (hyperedge && !known.current.hyperedges.has(hyperedge.id)) {
+            liveHyperedges.current.set(hyperedge.id, hyperedge);
+            grew = true;
+          }
+        }
+        if (grew) setHyperedges((current) => new Map([...current, ...liveHyperedges.current]));
+      }
+      if (nodesMissing.length === 0 && edgesMissing.length === 0) return grew;
       const read = await client.request<{ nodes: (Node | null)[]; edges: (Edge | null)[] }>(
         "POST",
         `/v1/${encodeURIComponent(namespace)}/read-many`,
         { nodes: nodesMissing, edges: edgesMissing },
         { [QUIET_HEADER]: "1" },
       );
-      let grew = false;
       read.nodes.forEach((node) => {
         if (node && !known.current.nodes.has(node.id)) {
           liveNodes.current.set(node.id, node);
@@ -439,9 +480,11 @@ export function GraphView({ seed }: { seed?: string }) {
     let queue = Promise.resolve();
     const take = (batch: LiveBatch) => {
       const source = batch.activity?.source ?? "other";
+      const who = whoOf(batch);
       setSources((list) => (list.includes(source) ? list : [...list, source].sort()));
+      if (who) setAgents((list) => (list.includes(who) ? list : [...list, who].sort()));
       setLiveCounts((c) => ({ ...c, steps: c.steps + batch.events.length }));
-      if (muted.current.has(source)) return;
+      if (muted.current.has(source) || (who && muted.current.has(`@${who}`))) return;
       queue = queue.then(async () => {
         if (controller.signal.aborted) return;
         const grew = await bringIn(batch).catch(() => false);
@@ -452,7 +495,7 @@ export function GraphView({ seed }: { seed?: string }) {
         const { nodes: ids, edges: edgeIds } = walked(batch);
         setLiveCounts((c) => ({ ...c, walks: c.walks + 1 }));
         setFeed((entries) =>
-          [{ key: Math.random(), at: new Date(), source, by: batch.activity?.by, nodes: ids.length, edges: edgeIds.length }, ...entries].slice(0, FEED),
+          [{ key: Math.random(), at: new Date(), source, who, nodes: ids.length, edges: edgeIds.length, made: made(batch) }, ...entries].slice(0, FEED),
         );
       });
     };
@@ -507,8 +550,13 @@ export function GraphView({ seed }: { seed?: string }) {
       const walker = player.current;
       if (walker.busy(now) || lit) {
         const shown = walker.frame(now, (id) => drawnIds.current.has(id));
-        lit = shown.nodes.size > 0 || shown.edges.size > 0 || shown.tokens.length > 0;
-        engine.current?.pulse(shown.nodes, shown.edges, shown.tokens);
+        lit = shown.nodes.size > 0 || shown.edges.size > 0 || shown.tokens.length > 0 || shown.born.size > 0;
+        engine.current?.pulse(
+          shown.nodes,
+          shown.edges,
+          shown.tokens.map((token) => ({ ...token, color: whoColor(token.who) })),
+          shown.born,
+        );
       }
       frame = requestAnimationFrame(tick);
     };
@@ -516,7 +564,7 @@ export function GraphView({ seed }: { seed?: string }) {
     return () => {
       cancelAnimationFrame(frame);
       player.current.clear();
-      engine.current?.pulse(new Map(), new Map(), []);
+      engine.current?.pulse(new Map(), new Map(), [], new Map());
     };
   }, [liveOn]);
 
@@ -524,8 +572,10 @@ export function GraphView({ seed }: { seed?: string }) {
   useEffect(() => {
     liveNodes.current.clear();
     liveEdges.current.clear();
+    liveHyperedges.current.clear();
     setFeed([]);
     setSources([]);
+    setAgents([]);
     setLiveCounts({ walks: 0, steps: 0, lost: 0 });
     return () => {
       liveAbort.current?.abort();
@@ -543,13 +593,94 @@ export function GraphView({ seed }: { seed?: string }) {
       return next;
     });
 
-  // The node the view was opened on starts selected, once it is drawn.
+  // The node (or hyperedge) the view was opened on starts selected, once it is drawn.
   const seeded = useRef(false);
+  const pendingSelect = useRef<string | null>(seed ?? null);
   useEffect(() => {
-    if (!seed || seeded.current || !drawn.nodes.some((node) => node.id === seed)) return;
+    const wanted = pendingSelect.current;
+    if (!wanted || !drawn.nodes.some((node) => node.id === wanted)) return;
+    pendingSelect.current = null;
     seeded.current = true;
-    engine.current?.select([seed]);
-  }, [seed, drawn]);
+    engine.current?.select([wanted]);
+    engine.current?.focus(wanted);
+  }, [drawn]);
+
+  /** Draws a hyperedge: its participants are loaded, and it is selected once drawn. */
+  const showHyperedge = useCallback(
+    async (id: string) => {
+      try {
+        const hyperedge = known.current.hyperedges.get(id) ?? (await client.namespace(namespace).getHyperedge(id));
+        liveHyperedges.current.set(hyperedge.id, hyperedge);
+        setHyperedges((current) => new Map([...current, [hyperedge.id, hyperedge]]));
+        rootRequest.current++;
+        setExpanded((current) => [...new Set([...current, ...hyperedge.participants.map((p) => p.node)])]);
+        pendingSelect.current = `${HYPER}${hyperedge.id}`;
+        setShowHyperedges(true);
+        setHyperOpen(false);
+      } catch (problem) {
+        setError(describeError(problem));
+      }
+    },
+    [client, namespace],
+  );
+
+  // Opened on a hyperedge: draw it.
+  useEffect(() => {
+    if (seed?.startsWith(HYPER)) void showHyperedge(seed.slice(HYPER.length));
+    // Only the seed the view opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seed]);
+
+  // The hyperedges of the namespace, for the list (a page, by label).
+  useEffect(() => {
+    if (!hyperOpen) return;
+    let current = true;
+    client
+      .namespace(namespace)
+      .listHyperedges({ label: hyperLabel || undefined, limit: 100 })
+      .then((page) => current && setHyperList(page.items.filter((edge) => edge.expired_at === null)))
+      .catch((problem) => current && setError(describeError(problem)));
+    return () => {
+      current = false;
+    };
+  }, [client, namespace, hyperOpen, hyperLabel, revision]);
+
+  useEffect(() => {
+    if (!hyperOpen) return;
+    const close = (event: MouseEvent) => {
+      const target = event.target as globalThis.Node;
+      if (!hyperBox.current?.contains(target) && !hyperMenu.current?.contains(target)) setHyperOpen(false);
+    };
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [hyperOpen]);
+
+  /** Starts a hyperedge relating these nodes. */
+  const startDraft = (ids: string[]) => {
+    const real = ids.filter(isNode);
+    if (real.length < 2) return;
+    setDraft({ label: "", roles: Object.fromEntries(real.map((id) => [id, ""])) });
+  };
+
+  const createHyperedge = () => {
+    if (!draft) return;
+    const label = draft.label.trim();
+    if (!label) {
+      setError("A hyperedge needs a label, such as decision or meeting.");
+      return;
+    }
+    return run(async () => {
+      const created = await client.namespace(namespace).createHyperedge({
+        label,
+        participants: Object.entries(draft.roles).map(([node, role]) => (role.trim() ? { node, role: role.trim() } : { node })),
+      });
+      const id = (created as { id: string }).id;
+      setDraft(null);
+      toast("Hyperedge created.", "ok");
+      changed();
+      await showHyperedge(id);
+    });
+  };
 
   // ------------------------------------------------------------ actions
 
@@ -608,6 +739,8 @@ export function GraphView({ seed }: { seed?: string }) {
     rootRequest.current++;
     liveNodes.current.clear();
     liveEdges.current.clear();
+    liveHyperedges.current.clear();
+    setHyperedges(new Map());
     setNodes(new Map());
     setEdges(new Map());
     setExpanded([]);
@@ -716,7 +849,7 @@ export function GraphView({ seed }: { seed?: string }) {
     if (current.target.kind === "node") {
       const id = current.target.id;
       if (id.startsWith(HYPER)) {
-        return [{ icon: "cluster", label: "Open in Hyperedges", run: () => go("hyperedges", id.slice(HYPER.length)) }];
+        return [{ icon: "target", label: "Center on it", run: () => e?.focus(id) }];
       }
       if (id.startsWith(CLUSTER)) {
         const group = Number(id.slice(CLUSTER.length));
@@ -728,6 +861,7 @@ export function GraphView({ seed }: { seed?: string }) {
         return [
           { icon: "fit", label: `Frame these ${ids.length} nodes`, hint: "F", run: () => e?.fit(true, ids) },
           { icon: "expand", label: "Expand all of them", run: () => { rootRequest.current++; setExpanded((c) => [...new Set([...c, ...ids])]); } },
+          ...(supports("hyperedges") ? [{ icon: "cluster" as IconName, label: "Relate them in a hyperedge…", run: () => startDraft(ids) }] : []),
           { icon: "pin", label: pinned ? "Unpin them" : "Pin them", hint: "P", run: () => e?.pin(ids, !pinned) },
           { icon: "eyeOff", label: "Hide them", hint: "H", run: () => hide(ids) },
           "sep",
@@ -841,6 +975,11 @@ export function GraphView({ seed }: { seed?: string }) {
               <input type="checkbox" checked={showHyperedges} onChange={(event) => setShowHyperedges(event.target.checked)} />
               Hyperedges
             </label>
+            <div className="graph-filter-anchor" ref={hyperBox}>
+              <button className={hyperOpen ? "graph-filter-button active" : "graph-filter-button"} onClick={() => setHyperOpen((value) => !value)} aria-expanded={hyperOpen} title="Find a hyperedge and draw it with its participants">
+                <Icon name="cluster" size={14} /> List
+              </button>
+            </div>
           </>
         )}
         {canLive && (
@@ -888,6 +1027,37 @@ export function GraphView({ seed }: { seed?: string }) {
           <footer>
             <button className="ghost" disabled={activeFilters === 0} onClick={() => { setLabelFilter(""); setEdgeFilter(""); setValidAt(""); }}>Reset filters</button>
           </footer>
+        </div>
+      )}
+
+      {hyperOpen && (
+        <div className="graph-filter-menu graph-hyper-menu" ref={hyperMenu}>
+          <header>
+            <div><strong>Hyperedges</strong><span>Facts that relate several nodes, each in a role. Choose one to draw it.</span></div>
+            <button className="ghost icon-button" aria-label="Close hyperedges" onClick={() => setHyperOpen(false)}><Icon name="x" size={14} /></button>
+          </header>
+          <div className="input-icon">
+            <Icon name="filter" />
+            <input value={hyperLabel} onChange={(event) => setHyperLabel(event.target.value.trim())} placeholder="Filter by label…" />
+          </div>
+          <ul className="graph-hyper-list">
+            {hyperList.length === 0 && (
+              <li className="muted small">
+                {hyperLabel ? `No hyperedges labeled ${hyperLabel}.` : "No hyperedges yet: select two nodes or more and relate them, or let an agent record one."}
+              </li>
+            )}
+            {hyperList.map((edge) => (
+              <li key={edge.id}>
+                <button className="ghost" onClick={() => void showHyperedge(edge.id)}>
+                  <span className="mono accent">{edge.label}</span>
+                  <span className="faint small"> · {edge.participants.length} nodes</span>
+                  {edge.participants.some((p) => p.role) && (
+                    <span className="faint small"> · {[...new Set(edge.participants.map((p) => p.role).filter(Boolean))].join(", ")}</span>
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -964,6 +1134,16 @@ export function GraphView({ seed }: { seed?: string }) {
             </span>
           </header>
           {liveError && <div className="error small">{liveError}</div>}
+          {agents.length > 0 && (
+            <div className="graph-live-sources">
+              {agents.map((who) => (
+                <label key={who} className="row small nowrap" title="Show or hide the work of this agent">
+                  <input type="checkbox" checked={!mutedSources.has(`@${who}`)} onChange={() => muteSource(`@${who}`)} />
+                  <strong style={{ color: whoColor(who) }}>{who}</strong>
+                </label>
+              ))}
+            </div>
+          )}
           {sources.length > 0 && (
             <div className="graph-live-sources">
               {sources.map((source) => (
@@ -977,9 +1157,22 @@ export function GraphView({ seed }: { seed?: string }) {
           <ol className="graph-live-feed">
             {feed.map((entry) => (
               <li key={entry.key}>
+                {entry.who && (
+                  <strong className="graph-live-who" style={{ color: whoColor(entry.who) }}>{entry.who} </strong>
+                )}
                 <span className="mono">{entry.source}</span>
-                {entry.by && <span className="muted"> by {entry.by}</span>}
-                <span className="faint"> · {entry.nodes} nodes · {entry.edges} edges · {entry.at.toLocaleTimeString()}</span>
+                {entry.made.nodes + entry.made.edges + entry.made.hyperedges > 0 ? (
+                  <span className="graph-live-made">
+                    {" "}made {[
+                      entry.made.nodes && `${entry.made.nodes} node${entry.made.nodes === 1 ? "" : "s"}`,
+                      entry.made.edges && `${entry.made.edges} fact${entry.made.edges === 1 ? "" : "s"}`,
+                      entry.made.hyperedges && `${entry.made.hyperedges} hyperedge${entry.made.hyperedges === 1 ? "" : "s"}`,
+                    ].filter(Boolean).join(", ")}
+                  </span>
+                ) : (
+                  <span className="faint"> · {entry.nodes} nodes · {entry.edges} edges</span>
+                )}
+                <span className="faint"> · {entry.at.toLocaleTimeString()}</span>
               </li>
             ))}
           </ol>
@@ -1060,6 +1253,39 @@ export function GraphView({ seed }: { seed?: string }) {
                 <Icon name="pin" /> Pin them
               </button>
               <button onClick={() => engine.current?.pin(selected, false)}>Unpin them</button>
+              {supports("hyperedges") && selected.filter(isNode).length >= 2 && !draft && (
+                <button onClick={() => startDraft(selected)} title="One fact that relates them all, each in a role">
+                  <Icon name="cluster" /> Relate them in a hyperedge…
+                </button>
+              )}
+              {draft && (
+                <form
+                  className="graph-hyper-draft stack tight"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void createHyperedge();
+                  }}
+                >
+                  <label className="field small">
+                    Label
+                    <input autoFocus value={draft.label} placeholder="decision, meeting, collaboration…" onChange={(event) => setDraft({ ...draft, label: event.target.value })} />
+                  </label>
+                  {Object.keys(draft.roles).map((id) => (
+                    <label key={id} className="field small">
+                      Role of {nameOf(id)}
+                      <input
+                        value={draft.roles[id]}
+                        placeholder="proposer, reviewer, subject… (optional)"
+                        onChange={(event) => setDraft({ ...draft, roles: { ...draft.roles, [id]: event.target.value } })}
+                      />
+                    </label>
+                  ))}
+                  <div className="row">
+                    <button type="submit" className="primary" disabled={busy}>Create hyperedge</button>
+                    <button type="button" className="ghost" onClick={() => setDraft(null)}>Cancel</button>
+                  </div>
+                </form>
+              )}
               <button onClick={() => hide(selected)}>
                 <Icon name="eyeOff" /> Hide them
               </button>

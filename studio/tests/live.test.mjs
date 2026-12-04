@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { WalkPlayer, liveUrl, parseEvents, walked } from "../src/live.ts";
+import { WalkPlayer, hyperLink, liveUrl, made, parseEvents, walked, whoOf } from "../src/live.ts";
 
 const batch = (events, source = "query") => ({ activity: { id: 1, source }, ns: "team", events });
 
@@ -32,7 +32,14 @@ const walk = [
 ];
 
 test("what a batch walks, each once", () => {
-  assert.deepEqual(walked(batch(walk)), { nodes: ["a", "b", "c"], edges: ["ab", "bc"] });
+  assert.deepEqual(walked(batch(walk)), { nodes: ["a", "b", "c"], edges: ["ab", "bc"], hyperedges: [] });
+  const hyper = batch([
+    { kind: "hyper", id: "h", node: "a" },
+    { kind: "hyper", id: "h", node: "b" },
+    { kind: "new_node", id: "n" },
+    { kind: "new_edge", id: "na", from: "n", to: "a" },
+  ]);
+  assert.deepEqual(walked(hyper), { nodes: ["a", "b", "n"], edges: ["na"], hyperedges: ["h"] });
 });
 
 test("a walk plays step by step: a walker goes along each edge, then lights the node it reaches", () => {
@@ -98,6 +105,71 @@ test("steps on nodes not drawn are skipped, and a long queue drops its oldest st
   assert.equal(frame.nodes.size, 0);
   player.clear();
   assert.ok(!player.busy(0));
+});
+
+test("who a batch is: the agent, else the account", () => {
+  assert.equal(whoOf({ activity: { id: 1, source: "tool:recall", by: "ana", agent: "codex" }, ns: "t", events: [] }), "codex");
+  assert.equal(whoOf({ activity: { id: 1, source: "query", by: "ana" }, ns: "t", events: [] }), "ana");
+  assert.equal(whoOf({ ns: "t", events: [] }), undefined);
+});
+
+test("what a batch made: nodes, facts and hyperedges (one per hyperedge, not per participant)", () => {
+  const events = [
+    { kind: "new_node", id: "n" },
+    { kind: "new_edge", id: "na", from: "n", to: "a" },
+    { kind: "new_hyper", id: "h", node: "n" },
+    { kind: "new_hyper", id: "h", node: "a" },
+    { kind: "node", id: "a" },
+  ];
+  assert.deepEqual(made(batch(events)), { nodes: 1, edges: 1, hyperedges: 1 });
+});
+
+test("a hyperedge read is walked from its node to each participant", () => {
+  const player = new WalkPlayer({ step: 100, fastest: 100, fade: 1000 });
+  player.add(batch([{ kind: "hyper", id: "h", node: "a" }, { kind: "hyper", id: "h", node: "b" }]), 0);
+  let frame = player.frame(50);
+  assert.ok(frame.nodes.has("hyperedge:h"), "the hyperedge's node lights first");
+  assert.equal(frame.tokens[0].from, "hyperedge:h");
+  assert.equal(frame.tokens[0].to, "a");
+  assert.equal(frame.tokens[0].edge, hyperLink("h", "a"));
+  assert.equal(frame.tokens[0].made, false);
+  frame = player.frame(150);
+  assert.ok(frame.edges.has(hyperLink("h", "a")));
+  assert.equal(frame.tokens[0].to, "b");
+});
+
+test("what a write makes plays as it was made: the node is born, then its connections grow, slower than a walk", () => {
+  const player = new WalkPlayer({ step: 100, fastest: 100, fade: 1000 });
+  const write = { activity: { id: 7, source: "tool:remember", agent: "grok" }, ns: "team", events: [
+    { kind: "new_node", id: "n" },
+    { kind: "new_edge", id: "na", from: "n", to: "a" },
+    { kind: "new_hyper", id: "h", node: "a" },
+  ] };
+  player.add(write, 0);
+  let frame = player.frame(0);
+  assert.equal(frame.born.get("n"), 1, "born now");
+  assert.ok(frame.nodes.has("n"));
+  frame = player.frame(200);
+  assert.ok(frame.born.get("n") < 1, "the ring spreads and fades");
+  assert.equal(frame.tokens.length, 1);
+  const token = frame.tokens[0];
+  assert.equal(token.edge, "na");
+  assert.equal(token.made, true);
+  assert.equal(token.who, "grok", "whose work it is");
+  assert.ok(token.t > 0 && token.t < 0.5, "a connection made takes two steps to draw");
+  frame = player.frame(360);
+  assert.ok(frame.edges.has("na"), "drawn once made");
+  assert.equal(frame.tokens[0]?.from, "hyperedge:h");
+  assert.equal(frame.tokens[0]?.made, true);
+  assert.ok(player.busy(400));
+  player.frame(5000);
+  assert.ok(!player.busy(5000), "all made and faded");
+});
+
+test("a kind this Studio does not know is skipped", () => {
+  const player = new WalkPlayer({ step: 100, fastest: 100 });
+  player.add(batch([{ kind: "something_new", id: "x" }, { kind: "node", id: "a" }]), 0);
+  assert.deepEqual([...player.frame(0).nodes.keys()], ["a"]);
 });
 
 test("the stream's address", () => {

@@ -3,14 +3,36 @@
 // stored by the engine; the Graph view plays the walks back step by step
 // and lets them fade.
 
-/** One step of a walk, as the engine sends it. */
-export type LiveEvent = { kind: "node"; id: string } | { kind: "edge"; id: string; from: string; to: string };
+/**
+ * One step, as the engine sends it: a node read, an edge followed, a
+ * hyperedge read (one step per participant), and what writes made once
+ * they committed.
+ */
+export type LiveEvent =
+  | { kind: "node"; id: string }
+  | { kind: "edge"; id: string; from: string; to: string }
+  | { kind: "hyper"; id: string; node: string }
+  | { kind: "new_node"; id: string }
+  | { kind: "new_edge"; id: string; from: string; to: string }
+  | { kind: "new_hyper"; id: string; node: string };
 
 export interface LiveActivity {
   id: number;
   source: string;
+  /** The account that asked, when known. */
   by?: string;
+  /** The agent the client says it works as (not checked by the server). */
+  agent?: string;
 }
+
+/** Ids that stand for a hyperedge drawn as a small node. */
+export const HYPER = "hyperedge:";
+
+/** The id of the line from a hyperedge's node to one of its participants. */
+export const hyperLink = (hyperedge: string, node: string) => `${HYPER}${hyperedge}>${node}`;
+
+/** Who a batch is shown as: the agent, else the account, else nothing. */
+export const whoOf = (batch: LiveBatch): string | undefined => batch.activity?.agent ?? batch.activity?.by;
 
 export interface LiveBatch {
   activity?: LiveActivity;
@@ -58,39 +80,99 @@ export function parseEvents(buffer: string): { messages: LiveMessage[]; rest: st
   return { messages, rest: text.slice(start) };
 }
 
-/** The nodes and edges a batch walks, each once, in the order first walked. */
-export function walked(batch: LiveBatch): { nodes: string[]; edges: string[] } {
+/** The nodes, edges and hyperedges a batch walks or makes, each once, in the order first met. */
+export function walked(batch: LiveBatch): { nodes: string[]; edges: string[]; hyperedges: string[] } {
   const nodes = new Set<string>();
   const edges = new Set<string>();
+  const hyperedges = new Set<string>();
   for (const event of batch.events) {
-    if (event.kind === "node") {
-      nodes.add(event.id);
-    } else {
-      nodes.add(event.from);
-      nodes.add(event.to);
-      edges.add(event.id);
+    switch (event.kind) {
+      case "node":
+      case "new_node":
+        nodes.add(event.id);
+        break;
+      case "edge":
+      case "new_edge":
+        nodes.add(event.from);
+        nodes.add(event.to);
+        edges.add(event.id);
+        break;
+      case "hyper":
+      case "new_hyper":
+        nodes.add(event.node);
+        hyperedges.add(event.id);
+        break;
     }
   }
-  return { nodes: [...nodes], edges: [...edges] };
+  return { nodes: [...nodes], edges: [...edges], hyperedges: [...hyperedges] };
 }
 
-/** A walker going along an edge: `t` runs from 0 at `from` to 1 at `to`. */
+/** What made it in a batch: nodes, edges and hyperedges. */
+export function made(batch: LiveBatch): { nodes: number; edges: number; hyperedges: number } {
+  const hyperedges = new Set<string>();
+  let nodes = 0;
+  let edges = 0;
+  for (const event of batch.events) {
+    if (event.kind === "new_node") nodes += 1;
+    else if (event.kind === "new_edge") edges += 1;
+    else if (event.kind === "new_hyper") hyperedges.add(event.id);
+  }
+  return { nodes, edges, hyperedges: hyperedges.size };
+}
+
+/** A step to play: a node lit, a node made, or a walker going from one node to another. */
+type Step =
+  | { kind: "node"; id: string }
+  | { kind: "born"; id: string }
+  | { kind: "edge"; id: string; from: string; to: string; made: boolean };
+
+/** The steps of an event: a hyperedge's participants are reached from the hyperedge's node. */
+function steps(event: LiveEvent): Step[] {
+  switch (event.kind) {
+    case "node":
+      return [{ kind: "node", id: event.id }];
+    case "new_node":
+      return [{ kind: "born", id: event.id }];
+    case "edge":
+    case "new_edge":
+      return [{ kind: "edge", id: event.id, from: event.from, to: event.to, made: event.kind === "new_edge" }];
+    case "hyper":
+    case "new_hyper":
+      return [{ kind: "edge", id: hyperLink(event.id, event.node), from: `${HYPER}${event.id}`, to: event.node, made: event.kind === "new_hyper" }];
+    default:
+      // A kind this Studio does not know yet.
+      return [];
+  }
+}
+
+/**
+ * A walker going along an edge: `t` runs from 0 at `from` to 1 at `to`.
+ * `made` when the edge is being made (a write), not walked; `who` is the
+ * agent or account whose work it is.
+ */
 export interface Token {
   edge: string;
   from: string;
   to: string;
   t: number;
+  made: boolean;
+  who?: string;
 }
 
-/** What to draw at one moment: how bright each node and edge is (0–1), and the walkers on their way. */
+/**
+ * What to draw at one moment: how bright each node and edge is (0–1), the
+ * walkers on their way, and the nodes just made (1 when made, fading to 0).
+ */
 export interface WalkFrame {
   nodes: Map<string, number>;
   edges: Map<string, number>;
   tokens: Token[];
+  born: Map<string, number>;
 }
 
 interface Lane {
-  steps: LiveEvent[];
+  steps: Step[];
+  who?: string;
   /** When the next step starts (ms). */
   next: number;
   /** Where the walk stands: the node it reached last. */
@@ -103,6 +185,8 @@ interface Flight {
   to: string;
   start: number;
   end: number;
+  made: boolean;
+  who?: string;
 }
 
 export interface WalkTiming {
@@ -131,6 +215,7 @@ export class WalkPlayer {
   private readonly flights: Flight[] = [];
   private readonly litNodes = new Map<string, number>();
   private readonly litEdges = new Map<string, number>();
+  private readonly bornNodes = new Map<string, number>();
   /** Steps dropped because a walk queued more than `timing.queue`. */
   dropped = 0;
 
@@ -143,11 +228,11 @@ export class WalkPlayer {
     const key = batch.activity ? `${batch.activity.source}#${batch.activity.id}` : `batch#${Math.random()}`;
     let lane = this.lanes.get(key);
     if (!lane) {
-      lane = { steps: [], next: now, at: null };
+      lane = { steps: [], next: now, at: null, who: whoOf(batch) };
       this.lanes.set(key, lane);
     }
     if (lane.steps.length === 0 && lane.next < now) lane.next = now;
-    lane.steps.push(...batch.events);
+    for (const event of batch.events) lane.steps.push(...steps(event));
     const over = lane.steps.length - this.timing.queue;
     if (over > 0) {
       lane.steps.splice(0, over);
@@ -161,6 +246,7 @@ export class WalkPlayer {
     for (const lane of this.lanes.values()) if (lane.steps.length > 0) return true;
     for (const at of this.litNodes.values()) if (now - at < this.timing.fade) return true;
     for (const at of this.litEdges.values()) if (now - at < this.timing.fade) return true;
+    for (const at of this.bornNodes.values()) if (now - at < this.timing.fade) return true;
     return false;
   }
 
@@ -176,19 +262,21 @@ export class WalkPlayer {
       while (lane.steps.length > 0 && lane.next <= now) {
         const step = lane.steps.shift()!;
         const start = lane.next;
-        if (step.kind === "node") {
+        if (step.kind === "node" || step.kind === "born") {
           // A node the walker just reached is not walked twice.
-          if (step.id === lane.at) continue;
+          if (step.kind === "node" && step.id === lane.at) continue;
           if (!drawn(step.id)) continue;
           this.litNodes.set(step.id, start);
+          if (step.kind === "born") this.bornNodes.set(step.id, start);
           lane.at = step.id;
-          lane.next = start + this.stepLength(lane.steps.length) * 0.6;
+          lane.next = start + this.stepLength(lane.steps.length) * (step.kind === "born" ? 1.4 : 0.6);
           continue;
         }
         if (!drawn(step.from) || !drawn(step.to)) continue;
-        const length = this.stepLength(lane.steps.length);
+        // A connection being made takes longer than one walked: it is drawn.
+        const length = this.stepLength(lane.steps.length) * (step.made ? 2 : 1);
         if (lane.at !== step.from) this.litNodes.set(step.from, start);
-        this.flights.push({ edge: step.id, from: step.from, to: step.to, start, end: start + length });
+        this.flights.push({ edge: step.id, from: step.from, to: step.to, start, end: start + length, made: step.made, who: lane.who });
         lane.at = step.to;
         lane.next = start + length;
       }
@@ -202,7 +290,14 @@ export class WalkPlayer {
         this.litNodes.set(flight.to, flight.end);
         this.flights.splice(i, 1);
       } else if (now >= flight.start) {
-        tokens.push({ edge: flight.edge, from: flight.from, to: flight.to, t: (now - flight.start) / (flight.end - flight.start) });
+        tokens.push({
+          edge: flight.edge,
+          from: flight.from,
+          to: flight.to,
+          t: (now - flight.start) / (flight.end - flight.start),
+          made: flight.made,
+          who: flight.who,
+        });
       }
     }
     tokens.reverse();
@@ -223,7 +318,13 @@ export class WalkPlayer {
       if (value > 0) edges.set(id, value);
       else if (at <= now) this.litEdges.delete(id);
     }
-    return { nodes, edges, tokens };
+    const born = new Map<string, number>();
+    for (const [id, at] of this.bornNodes) {
+      const value = at > now ? 0 : 1 - (now - at) / this.timing.fade;
+      if (value > 0) born.set(id, value);
+      else if (at <= now) this.bornNodes.delete(id);
+    }
+    return { nodes, edges, tokens, born };
   }
 
   clear(): void {
@@ -231,6 +332,7 @@ export class WalkPlayer {
     this.flights.length = 0;
     this.litNodes.clear();
     this.litEdges.clear();
+    this.bornNodes.clear();
     this.dropped = 0;
   }
 }

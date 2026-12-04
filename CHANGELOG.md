@@ -13,6 +13,16 @@ and hides what an engine lacks.
 
 ## Unreleased
 
+- **Added**: a **3D** view of the graph, beside the flat one (the 2D/3D
+  switch in the Graph view's controls, remembered between visits). Nodes
+  are lit spheres and nearer things are drawn larger and brighter; drag to
+  orbit, right-drag or shift-drag to pan, wheel to zoom, and it turns
+  slowly on its own until touched (a button turns that off). Selection,
+  the inspector, the context menu, double-click to expand and Live (the
+  walkers, what they light and what they make) work as in 2D.
+- **Changed**: hyperedges are drawn apart from nodes in the graph: a
+  diamond in their own color with a dashed rim, joined to their
+  participants by dotted lines without arrows.
 - **Added**: **Live** in the Graph view (engines with `live.traversal`):
   what reads walk in the namespace (queries, memory tools, traversals,
   from any client) is played back on the graph as it happens. A walker

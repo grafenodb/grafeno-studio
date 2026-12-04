@@ -18,6 +18,8 @@ export interface NodeInput {
   ring?: boolean;
   /** A collapsed group of nodes, drawn with its count. */
   count?: number;
+  /** `hyper`: a hyperedge (a fact relating several nodes), drawn as a diamond, not a node. */
+  shape?: "node" | "hyper";
 }
 
 export interface EdgeInput {
@@ -27,6 +29,8 @@ export interface EdgeInput {
   label: string;
   /** Facts that ended are dashed. */
   ended?: boolean;
+  /** A line from a hyperedge to one of its participants: dotted, with no arrow. */
+  member?: boolean;
 }
 
 export interface GraphNode extends NodeInput {
@@ -110,6 +114,57 @@ const HEX = Array.from({ length: 6 }, (_, i) => {
   const angle = Math.PI / 6 + (i * Math.PI) / 3;
   return { x: Math.cos(angle), y: Math.sin(angle) };
 });
+
+/** A diamond of half-diagonal `radius`: a hyperedge, set apart from the hexagons of nodes. */
+export function diamond(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x, y - radius);
+  ctx.lineTo(x + radius, y);
+  ctx.lineTo(x, y + radius);
+  ctx.lineTo(x - radius, y);
+  ctx.closePath();
+}
+
+/**
+ * A hyperedge: a diamond with a dashed rim and a cross inside, with
+ * `ring` (0–1) for how lit it is (selected or focused).
+ */
+export function drawHyperedge(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  color: string,
+  panel: string,
+  k: number,
+  lit: number,
+  dimmed: boolean,
+): void {
+  const r = radius * 1.45;
+  ctx.save();
+  ctx.globalAlpha = dimmed ? 0.05 : 0.16 + 0.14 * lit;
+  ctx.fillStyle = color;
+  diamond(ctx, x, y, r * 1.9);
+  ctx.fill();
+  ctx.globalAlpha = dimmed ? 0.2 : 0.98;
+  ctx.fillStyle = panel;
+  diamond(ctx, x, y, r);
+  ctx.fill();
+  ctx.globalAlpha = dimmed ? 0.25 : 1;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = (1.6 + lit) / k;
+  ctx.setLineDash([3 / k, 2.2 / k]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.lineWidth = 1.2 / k;
+  ctx.beginPath();
+  ctx.moveTo(x - r * 0.42, y);
+  ctx.lineTo(x + r * 0.42, y);
+  ctx.moveTo(x, y - r * 0.42);
+  ctx.lineTo(x, y + r * 0.42);
+  ctx.stroke();
+  ctx.restore();
+}
 
 function hexagon(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number): void {
   ctx.beginPath();
@@ -243,7 +298,7 @@ export class GraphEngine {
       const source = known.get(input.from);
       const target = known.get(input.to);
       if (!source || !target || !wanted.has(input.from) || !wanted.has(input.to)) continue;
-      const edge: GraphEdge = { id: input.id, label: input.label, ended: input.ended, source, target, bend: 0 };
+      const edge: GraphEdge = { id: input.id, label: input.label, ended: input.ended, member: input.member, source, target, bend: 0 };
       this.edges.push(edge);
       this.edgeById.set(edge.id, edge);
       if (!this.incident.has(source.id)) this.incident.set(source.id, []);
@@ -928,6 +983,16 @@ export class GraphEngine {
       ctx.strokeStyle = highlighted ? palette.accent : palette.muted;
       ctx.fillStyle = ctx.strokeStyle;
       ctx.lineWidth = highlighted ? width * 1.9 : width;
+      if (edge.member) {
+        // A hyperedge's line to a participant: dotted, in the hyperedge's color.
+        ctx.strokeStyle = highlighted ? palette.accent : edge.source.color;
+        ctx.globalAlpha = dimmed ? 0.1 : highlighted ? 1 : 0.7;
+        ctx.setLineDash([1.5, 3.5]);
+        ctx.lineCap = "round";
+        this.drawEdge(edge, false);
+        ctx.lineCap = "butt";
+        continue;
+      }
       ctx.setLineDash(edge.ended ? [5, 4] : []);
       this.drawEdge(edge);
     }
@@ -941,6 +1006,16 @@ export class GraphEngine {
       const dimmed = !!lit && !lit.has(node.id);
       const selected = this.selected.has(node.id);
       const active = node.id === focus || selected;
+      if (node.shape === "hyper") {
+        drawHyperedge(ctx, nx, ny, r, node.color, palette.panel, k, active ? 1 : 0, dimmed);
+        if (selected) {
+          ctx.lineWidth = 2.2 / k;
+          ctx.strokeStyle = palette.accent;
+          diamond(ctx, nx, ny, r * 1.45 + 6 / k);
+          ctx.stroke();
+        }
+        continue;
+      }
       ctx.globalAlpha = dimmed ? 0.035 : active ? 0.24 : 0.11;
       ctx.fillStyle = node.color;
       ctx.beginPath();
@@ -1001,6 +1076,7 @@ export class GraphEngine {
       ctx.restore();
     } else {
       this.drawWebglHighlights(focus, hoverEdge);
+      this.drawHyperOverlay(lit);
     }
     ctx.globalAlpha = 1;
 
@@ -1141,6 +1217,20 @@ export class GraphEngine {
     ctx.arc(head.x, head.y, radius * 0.45, 0, Math.PI * 2);
     ctx.fill();
     ctx.lineCap = "butt";
+  }
+
+  /** Hyperedges over a large WebGL graph, which draws every node alike: their diamonds in the 2D overlay. */
+  private drawHyperOverlay(lit: Set<string> | null): void {
+    const { ctx, palette } = this;
+    const { x, y, k } = this.transform;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(k, k);
+    for (const node of this.nodes) {
+      if (node.shape !== "hyper" || node.x === undefined || node.y === undefined) continue;
+      drawHyperedge(ctx, node.x, node.y, node.size, node.color, palette.panel, k, this.selected.has(node.id) ? 1 : 0, !!lit && !lit.has(node.id));
+    }
+    ctx.restore();
   }
 
   /** Interaction detail kept in the 2D overlay above the large WebGL graph. */

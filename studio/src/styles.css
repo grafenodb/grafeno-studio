@@ -2691,6 +2691,26 @@ dl.facts dd {
   box-shadow: var(--shadow);
 }
 
+.graph-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 4px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--border);
+}
+
+.graph-mode button {
+  min-width: 30px;
+  padding: 4px 0;
+  font: 600 11px var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+.graph-mode button.active {
+  color: var(--accent);
+}
+
 .graph:has(.inspector) .graph-controls,
 .graph:has(.inspector) .minimap {
   right: calc(min(390px, 100% - 24px) + var(--gap) * 2);

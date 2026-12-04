@@ -8,6 +8,7 @@ import { NodeDetail } from "../components/NodeDetail.tsx";
 import { useStudio } from "../context.ts";
 import { isDesktop } from "../desktop.ts";
 import { type EdgeInput, GraphEngine, type NodeInput, type Target } from "../graph/engine.ts";
+import { Graph3DEngine } from "../graph/engine3d.ts";
 import { loadExpandedGraph } from "../graph/expansion.ts";
 import { cssVar, enginePalette, useThemeVersion } from "../graph/theme.ts";
 import { Icon, type IconName } from "../icons.tsx";
@@ -105,7 +106,10 @@ export function GraphView({ seed }: { seed?: string }) {
   const toolbar = useRef<HTMLDivElement>(null);
   const filterBox = useRef<HTMLDivElement>(null);
   const filterMenu = useRef<HTMLDivElement>(null);
-  const engine = useRef<GraphEngine | null>(null);
+  const engine = useRef<GraphEngine | Graph3DEngine | null>(null);
+  // Flat (2D) or in space (3D); the choice is kept between visits.
+  const [mode, setMode] = useState<"2d" | "3d">(() => (localStorage.getItem("grafeno.graph.mode") === "3d" ? "3d" : "2d"));
+  const [spin, setSpin] = useState(true);
   const rootRequest = useRef(0);
   // A seed may be a hyperedge (`hyperedge:<id>`): its participants are drawn.
   const seedNode = seed && !seed.startsWith(HYPER) ? seed : undefined;
@@ -160,6 +164,10 @@ export function GraphView({ seed }: { seed?: string }) {
   const known = useRef({ nodes, edges, hyperedges });
   known.current = { nodes, edges, hyperedges };
   const drawnIds = useRef(new Set<string>());
+  // What a new engine (on turning 2D or 3D) starts from.
+  const latestDrawn = useRef<{ nodes: NodeInput[]; edges: EdgeInput[] }>({ nodes: [], edges: [] });
+  const latestSelection = useRef<{ nodes: string[]; edge: string | null }>({ nodes: [], edge: null });
+  const latestSpin = useRef(true);
 
   const expand = useCallback((id: string) => {
     rootRequest.current++;
@@ -186,10 +194,12 @@ export function GraphView({ seed }: { seed?: string }) {
   const latest = useRef({ expand, newEdge, nameOf, collapsed, setCollapsed });
   latest.current = { expand, newEdge, nameOf, collapsed, setCollapsed };
 
-  // The engine lives as long as the view.
+  // The engine lives as long as the view, and is made again when the view turns 2D or 3D.
   useEffect(() => {
     if (!canvas.current) return;
-    const created = new GraphEngine(
+    localStorage.setItem("grafeno.graph.mode", mode);
+    const Engine = mode === "3d" ? Graph3DEngine : GraphEngine;
+    const created = new Engine(
       canvas.current,
       {
         select: (ids, edge) => {
@@ -218,13 +228,21 @@ export function GraphView({ seed }: { seed?: string }) {
     );
     engine.current = created;
     created.attachMinimap(minimap.current);
+    created.setData(latestDrawn.current.nodes, latestDrawn.current.edges);
+    created.select(latestSelection.current.nodes, latestSelection.current.edge);
+    if (created instanceof Graph3DEngine) created.setSpin(latestSpin.current);
     // For checks in the browser console while developing.
-    if (import.meta.env.DEV) (window as unknown as { graphEngine?: GraphEngine }).graphEngine = created;
+    if (import.meta.env.DEV) (window as unknown as { graphEngine?: GraphEngine | Graph3DEngine }).graphEngine = created;
     return () => {
       created.destroy();
       engine.current = null;
     };
-  }, []);
+  }, [mode]);
+
+  useEffect(() => {
+    latestSpin.current = spin;
+    if (engine.current instanceof Graph3DEngine) engine.current.setSpin(spin);
+  }, [spin]);
 
   useEffect(() => {
     engine.current?.setPalette(enginePalette());
@@ -249,7 +267,7 @@ export function GraphView({ seed }: { seed?: string }) {
     if (host.current) observer.observe(host.current);
     if (toolbar.current) observer.observe(toolbar.current);
     return () => observer.disconnect();
-  }, [inspectorOpen]);
+  }, [inspectorOpen, mode]);
 
   // A new expansion invalidates the previous one, also when clearing or changing filters.
   useEffect(() => {
@@ -391,18 +409,20 @@ export function GraphView({ seed }: { seed?: string }) {
         .filter((end): end is { participant: (typeof hyperedge.participants)[number]; place: string } => end.place !== null);
       if (new Set(ends.map((end) => end.place)).size < 2) continue;
       const id = `${HYPER}${hyperedge.id}`;
-      out.push({ id, name: hyperedge.label, color: cssVar("--accent"), size: 6 });
+      out.push({ id, name: hyperedge.label, color: cssVar("--warning"), size: 7, shape: "hyper" });
       // One line to each place, named by the roles played there.
       const roles = new Map<string, string[]>();
       for (const end of ends) roles.set(end.place, [...(roles.get(end.place) ?? []), ...(end.participant.role ? [end.participant.role] : [])]);
       for (const [place, named] of roles) {
-        links.push({ id: hyperLink(hyperedge.id, place), from: id, to: place, label: named.join(", "), ended: hyperedge.valid_to !== null && hyperedge.valid_to <= now });
+        links.push({ id: hyperLink(hyperedge.id, place), from: id, to: place, label: named.join(", "), ended: hyperedge.valid_to !== null && hyperedge.valid_to <= now, member: true });
       }
     }
     return { nodes: out, edges: links };
     // The theme changes the series colors, read from CSS.
   }, [nodes, edges, hyperedges, hidden, collapsed, groups, scores, expanded, labelFilter, edgeFilter, theme]);
 
+  latestDrawn.current = drawn;
+  latestSelection.current = { nodes: selected, edge: selectedEdge };
   useEffect(() => {
     engine.current?.setData(drawn.nodes, drawn.edges);
     drawnIds.current = new Set(drawn.nodes.map((node) => node.id));
@@ -1062,6 +1082,19 @@ export function GraphView({ seed }: { seed?: string }) {
       )}
 
       <div className="graph-controls" role="toolbar" aria-label="View">
+          <div className="graph-mode" role="group" aria-label="Dimensions">
+            <button className={mode === "2d" ? "ghost active" : "ghost"} aria-pressed={mode === "2d"} onClick={() => setMode("2d")} title="Flat view">
+              2D
+            </button>
+            <button className={mode === "3d" ? "ghost active" : "ghost"} aria-pressed={mode === "3d"} onClick={() => setMode("3d")} title="3D view: drag to orbit, right-drag to pan, wheel to zoom">
+              3D
+            </button>
+          </div>
+          {mode === "3d" && (
+            <button className={spin ? "ghost icon-button active" : "ghost icon-button"} aria-pressed={spin} onClick={() => setSpin((v) => !v)} title="Turn slowly when idle">
+              <Icon name="refresh" />
+            </button>
+          )}
           <button className="ghost icon-button" onClick={() => engine.current?.zoomBy(1 / 1.3)} title="Zoom out (−)">
             <Icon name="zoomOut" />
           </button>
@@ -1077,9 +1110,11 @@ export function GraphView({ seed }: { seed?: string }) {
           <button className="ghost icon-button" onClick={() => engine.current?.unpinAll()} title="Unpin every node">
             <Icon name="pin" />
           </button>
-          <button className={showMap ? "ghost icon-button active" : "ghost icon-button"} onClick={() => setShowMap((v) => !v)} title="Minimap">
-            <Icon name="map" />
-          </button>
+          {mode === "2d" && (
+            <button className={showMap ? "ghost icon-button active" : "ghost icon-button"} onClick={() => setShowMap((v) => !v)} title="Minimap">
+              <Icon name="map" />
+            </button>
+          )}
           <button className="ghost icon-button" onClick={clear} title="Clear the canvas">
             <Icon name="eraser" />
           </button>
@@ -1096,7 +1131,7 @@ export function GraphView({ seed }: { seed?: string }) {
         {scores && ` · sized by ${SIZE_BY[sizeBy].title}`}
         <span className="faint"> · drag to move and pin · shift-drag to select · drag the + to connect · right-click for more</span>
       </div>
-      <canvas className="minimap" ref={minimap} hidden={!showMap || visible === 0} aria-label="Minimap" />
+      <canvas className="minimap" ref={minimap} hidden={!showMap || visible === 0 || mode === "3d"} aria-label="Minimap" />
 
       {error && (
         <div className="canvas-error error" onClick={() => setError(null)}>

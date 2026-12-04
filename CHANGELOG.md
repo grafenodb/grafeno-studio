@@ -13,18 +13,21 @@ and hides what an engine lacks.
 
 ## Unreleased
 
-- **Added**: a **Live** view (engines with `live.traversal`): what reads
-  walk in the namespace (queries, memory tools, traversals, from any
-  client), drawn as it happens. Walked nodes and edges glow and fade; a
-  feed lists each batch with the work it came from (`query`,
-  `tool:recall`, `http:k-hop`…) and who asked; sources can be hidden, the
-  view paused or cleared, and steps the engine dropped because the view
-  fell behind are counted. The engine stores none of it, and the view's
-  own reads (the names it draws) are quiet, so it does not watch itself.
-  It keeps at most 400 nodes, the ones walked longest ago going first.
-  Needs `read` and `schema` in the namespace. Not in Grafeno Desktop yet:
-  its requests go through the app, which does not stream; the view says
-  so.
+- **Added**: **Live** in the Graph view (engines with `live.traversal`):
+  what reads walk in the namespace (queries, memory tools, traversals,
+  from any client) is played back on the graph as it happens. A walker
+  moves along each edge from where the walk stands and lights the node it
+  reaches; what it passed fades slowly. Nodes and facts a walk reaches
+  that are not drawn yet are read and added first. Walks of different
+  activities play at the same time, and steps speed up when many are
+  queued. A panel lists the latest walks with the work they came from
+  (`query`, `tool:recall`, `http:k-hop`…) and who asked; sources can be
+  hidden, and steps the engine dropped because the view fell behind are
+  counted. The engine stores none of it, and while Live is on the
+  Studio's own requests are quiet, so it does not watch itself. Needs
+  `read` and `schema` in the namespace. Not in Grafeno Desktop yet: its
+  requests go through the app, which does not stream.
+
 
 ## 0.6.0 (2026-11-29)
 

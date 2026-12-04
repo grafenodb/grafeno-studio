@@ -29,7 +29,6 @@ import { ClusterView } from "./views/ClusterView.tsx";
 import { ExplorerView } from "./views/ExplorerView.tsx";
 import { GraphView } from "./views/GraphView.tsx";
 import { HyperedgesView } from "./views/HyperedgesView.tsx";
-import { LiveView } from "./views/LiveView.tsx";
 import { MemoryView } from "./views/MemoryView.tsx";
 import { OverviewView } from "./views/OverviewView.tsx";
 import { PalaceView } from "./views/PalaceView.tsx";
@@ -53,7 +52,6 @@ const VIEWS: { id: string; title: string; icon: IconName; hint: string; needs?: 
   { id: "overview", title: "Overview", icon: "overview", hint: "Namespaces and what they hold" },
   { id: "explorer", title: "Explorer", icon: "explorer", hint: "Browse, create and edit nodes" },
   { id: "graph", title: "Graph", icon: "graph", hint: "Draw and connect the graph" },
-  { id: "live", title: "Live", icon: "graph", hint: "Watch reads walk the graph as they happen", needs: "live.traversal" },
   { id: "hyperedges", title: "Hyperedges", icon: "cluster", hint: "Facts that relate several nodes, each in a role", needs: "hyperedges" },
   { id: "scripts", title: "Scripts", icon: "scripts", hint: "Write and run GQ scripts" },
   { id: "search", title: "Search", icon: "search", hint: "Full text, recall and context" },
@@ -853,7 +851,7 @@ export function App() {
     newNamespace: () => setNamespaceForm(true),
   };
   const view = route.view;
-  const layout = view === "graph" ? "main canvas-view" : view === "scripts" || view === "explorer" || view === "live" ? "main full" : "main";
+  const layout = view === "graph" ? "main canvas-view" : view === "scripts" || view === "explorer" ? "main full" : "main";
   const closeConfirm = (ok: boolean) => {
     confirming?.resolve(ok);
     setConfirming(null);
@@ -1124,7 +1122,6 @@ export function App() {
           {view === "explorer" && <ExplorerView selected={route.param} />}
           {view === "graph" && <GraphView seed={route.param} />}
           {view === "hyperedges" && <HyperedgesView selected={route.param} />}
-          {view === "live" && <LiveView />}
           {(view === "scripts" || scriptsOpened) && (
             <div className="persistent-scripts" hidden={view !== "scripts"}>
               <ScriptsView />

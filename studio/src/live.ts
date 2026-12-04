@@ -1,6 +1,7 @@
 // Live traversal (engines with `live.traversal`): the nodes and edges reads
 // walk, streamed by `GET /v1/{ns}/live` as server-sent events. Nothing is
-// stored by the engine; this keeps only what is drawn, and lets it fade.
+// stored by the engine; the Graph view plays the walks back step by step
+// and lets them fade.
 
 /** One step of a walk, as the engine sends it. */
 export type LiveEvent = { kind: "node"; id: string } | { kind: "edge"; id: string; from: string; to: string };
@@ -57,96 +58,180 @@ export function parseEvents(buffer: string): { messages: LiveMessage[]; rest: st
   return { messages, rest: text.slice(start) };
 }
 
-interface Seen {
-  /** When it was last walked (ms). */
-  at: number;
-  hits: number;
+/** The nodes and edges a batch walks, each once, in the order first walked. */
+export function walked(batch: LiveBatch): { nodes: string[]; edges: string[] } {
+  const nodes = new Set<string>();
+  const edges = new Set<string>();
+  for (const event of batch.events) {
+    if (event.kind === "node") {
+      nodes.add(event.id);
+    } else {
+      nodes.add(event.from);
+      nodes.add(event.to);
+      edges.add(event.id);
+    }
+  }
+  return { nodes: [...nodes], edges: [...edges] };
 }
 
-interface SeenEdge extends Seen {
+/** A walker going along an edge: `t` runs from 0 at `from` to 1 at `to`. */
+export interface Token {
+  edge: string;
   from: string;
   to: string;
+  t: number;
 }
 
+/** What to draw at one moment: how bright each node and edge is (0–1), and the walkers on their way. */
+export interface WalkFrame {
+  nodes: Map<string, number>;
+  edges: Map<string, number>;
+  tokens: Token[];
+}
+
+interface Lane {
+  steps: LiveEvent[];
+  /** When the next step starts (ms). */
+  next: number;
+  /** Where the walk stands: the node it reached last. */
+  at: string | null;
+}
+
+interface Flight {
+  edge: string;
+  from: string;
+  to: string;
+  start: number;
+  end: number;
+}
+
+export interface WalkTiming {
+  /** How long one step takes when a walk has few steps queued (ms). */
+  step: number;
+  /** The shortest a step gets when many are queued (ms). */
+  fastest: number;
+  /** How long a node or edge keeps glowing once walked (ms). */
+  fade: number;
+  /** Steps kept queued per walk; older ones are dropped (and counted). */
+  queue: number;
+}
+
+export const DEFAULT_TIMING: WalkTiming = { step: 320, fastest: 45, fade: 2600, queue: 400 };
+
 /**
- * The part of the graph walked lately: nodes and edges with when they were
- * last walked. Beyond `max` nodes, the ones walked longest ago go (with
- * their edges).
+ * Plays walks back as they happened, one step after the other: a walker
+ * goes along each edge from where the walk stands, lights the node it
+ * reaches, and what it passed fades slowly. Each activity walks on its own,
+ * so walks from several clients play at the same time. Steps on nodes the
+ * view does not draw are skipped (`drawn`).
  */
-export class LiveGraph {
-  readonly nodes = new Map<string, Seen>();
-  readonly edges = new Map<string, SeenEdge>();
-  /** Bumped whenever a node or edge comes or goes: the drawing must change. */
-  version = 0;
+export class WalkPlayer {
+  readonly timing: WalkTiming;
+  private readonly lanes = new Map<string, Lane>();
+  private readonly flights: Flight[] = [];
+  private readonly litNodes = new Map<string, number>();
+  private readonly litEdges = new Map<string, number>();
+  /** Steps dropped because a walk queued more than `timing.queue`. */
+  dropped = 0;
 
-  readonly max: number;
-
-  constructor(max = 400) {
-    this.max = max;
+  constructor(timing: Partial<WalkTiming> = {}) {
+    this.timing = { ...DEFAULT_TIMING, ...timing };
   }
 
-  /** Takes in a batch walked at `now`. Only `source` filters, when given. */
-  apply(batch: LiveBatch, now: number): void {
-    let grew = false;
-    const touch = (id: string) => {
-      const seen = this.nodes.get(id);
-      if (seen) {
-        seen.at = now;
-        seen.hits += 1;
-        // Most recent last, so the oldest come first when evicting.
-        this.nodes.delete(id);
-        this.nodes.set(id, seen);
-      } else {
-        this.nodes.set(id, { at: now, hits: 1 });
-        grew = true;
-      }
-    };
-    for (const event of batch.events) {
-      if (event.kind === "node") {
-        touch(event.id);
-      } else {
-        touch(event.from);
-        touch(event.to);
-        const seen = this.edges.get(event.id);
-        if (seen) {
-          seen.at = now;
-          seen.hits += 1;
-        } else {
-          this.edges.set(event.id, { at: now, hits: 1, from: event.from, to: event.to });
-          grew = true;
+  /** Queues a batch's steps after the ones of the same activity still to play. */
+  add(batch: LiveBatch, now: number): void {
+    const key = batch.activity ? `${batch.activity.source}#${batch.activity.id}` : `batch#${Math.random()}`;
+    let lane = this.lanes.get(key);
+    if (!lane) {
+      lane = { steps: [], next: now, at: null };
+      this.lanes.set(key, lane);
+    }
+    if (lane.steps.length === 0 && lane.next < now) lane.next = now;
+    lane.steps.push(...batch.events);
+    const over = lane.steps.length - this.timing.queue;
+    if (over > 0) {
+      lane.steps.splice(0, over);
+      this.dropped += over;
+    }
+  }
+
+  /** Whether anything still moves or glows: when not, nothing needs drawing. */
+  busy(now: number): boolean {
+    if (this.flights.length > 0) return true;
+    for (const lane of this.lanes.values()) if (lane.steps.length > 0) return true;
+    for (const at of this.litNodes.values()) if (now - at < this.timing.fade) return true;
+    for (const at of this.litEdges.values()) if (now - at < this.timing.fade) return true;
+    return false;
+  }
+
+  /** How long a step takes with `queued` steps waiting: quicker as more wait. */
+  stepLength(queued: number): number {
+    const { step, fastest } = this.timing;
+    return Math.max(fastest, Math.min(step, (step * 12) / Math.max(1, queued)));
+  }
+
+  /** Advances the walks to `now` and says what to draw. */
+  frame(now: number, drawn: (id: string) => boolean = () => true): WalkFrame {
+    for (const [key, lane] of this.lanes) {
+      while (lane.steps.length > 0 && lane.next <= now) {
+        const step = lane.steps.shift()!;
+        const start = lane.next;
+        if (step.kind === "node") {
+          // A node the walker just reached is not walked twice.
+          if (step.id === lane.at) continue;
+          if (!drawn(step.id)) continue;
+          this.litNodes.set(step.id, start);
+          lane.at = step.id;
+          lane.next = start + this.stepLength(lane.steps.length) * 0.6;
+          continue;
         }
+        if (!drawn(step.from) || !drawn(step.to)) continue;
+        const length = this.stepLength(lane.steps.length);
+        if (lane.at !== step.from) this.litNodes.set(step.from, start);
+        this.flights.push({ edge: step.id, from: step.from, to: step.to, start, end: start + length });
+        lane.at = step.to;
+        lane.next = start + length;
+      }
+      if (lane.steps.length === 0 && lane.next < now - this.timing.fade) this.lanes.delete(key);
+    }
+    const tokens: Token[] = [];
+    for (let i = this.flights.length - 1; i >= 0; i--) {
+      const flight = this.flights[i];
+      if (now >= flight.end) {
+        this.litEdges.set(flight.edge, flight.end);
+        this.litNodes.set(flight.to, flight.end);
+        this.flights.splice(i, 1);
+      } else if (now >= flight.start) {
+        tokens.push({ edge: flight.edge, from: flight.from, to: flight.to, t: (now - flight.start) / (flight.end - flight.start) });
       }
     }
-    if (this.nodes.size > this.max) {
-      for (const id of [...this.nodes.keys()].slice(0, this.nodes.size - this.max)) this.nodes.delete(id);
-      for (const [id, edge] of this.edges) {
-        if (!this.nodes.has(edge.from) || !this.nodes.has(edge.to)) this.edges.delete(id);
-      }
-      grew = true;
-    }
-    if (grew) this.version += 1;
-  }
-
-  /** How bright each node and edge is at `now`: 1 when just walked, 0 after `fade` ms. */
-  glow(now: number, fade: number): { nodes: Map<string, number>; edges: Map<string, number> } {
-    const level = (at: number) => Math.max(0, 1 - (now - at) / fade);
+    tokens.reverse();
     const nodes = new Map<string, number>();
     const edges = new Map<string, number>();
-    for (const [id, seen] of this.nodes) {
-      const value = level(seen.at);
+    const level = (at: number) => {
+      const left = 1 - (now - at) / this.timing.fade;
+      // Bright at once, then a slow ease out.
+      return left <= 0 ? 0 : left * left * (3 - 2 * left);
+    };
+    for (const [id, at] of this.litNodes) {
+      const value = at > now ? 0 : level(at);
       if (value > 0) nodes.set(id, value);
+      else if (at <= now) this.litNodes.delete(id);
     }
-    for (const [id, seen] of this.edges) {
-      const value = level(seen.at);
+    for (const [id, at] of this.litEdges) {
+      const value = at > now ? 0 : level(at);
       if (value > 0) edges.set(id, value);
+      else if (at <= now) this.litEdges.delete(id);
     }
-    return { nodes, edges };
+    return { nodes, edges, tokens };
   }
 
   clear(): void {
-    this.nodes.clear();
-    this.edges.clear();
-    this.version += 1;
+    this.lanes.clear();
+    this.flights.length = 0;
+    this.litNodes.clear();
+    this.litEdges.clear();
+    this.dropped = 0;
   }
 }
 

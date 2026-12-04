@@ -2,14 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { HyperEdge } from "@grafenodb/client";
 
-import { type Edge, type Node, describeError, displayName, formatTime, go, labelColor } from "../api.ts";
+import { type Edge, type Node, describeError, displayName, formatTime, go, labelColor, loadConnection, setQuietReads } from "../api.ts";
 import { HyperedgeCard, useParticipantNames } from "../components/Hyperedges.tsx";
 import { NodeDetail } from "../components/NodeDetail.tsx";
 import { useStudio } from "../context.ts";
+import { isDesktop } from "../desktop.ts";
 import { type EdgeInput, GraphEngine, type NodeInput, type Target } from "../graph/engine.ts";
 import { loadExpandedGraph } from "../graph/expansion.ts";
 import { cssVar, enginePalette, useThemeVersion } from "../graph/theme.ts";
 import { Icon, type IconName } from "../icons.tsx";
+import { type LiveBatch, QUIET_HEADER, WalkPlayer, liveUrl, parseEvents, walked } from "../live.ts";
 import { useTask } from "../ui.tsx";
 
 /** Radius of a node, and of one whose neighbors are shown. */
@@ -51,6 +53,20 @@ const HYPER = "hyperedge:";
 /** Hyperedges read for the nodes drawn, at most. */
 const MAX_HYPEREDGES = 500;
 
+/** Walks listed in the live panel. */
+const FEED = 6;
+
+interface FeedEntry {
+  key: number;
+  at: Date;
+  source: string;
+  by?: string;
+  nodes: number;
+  edges: number;
+}
+
+type LiveStatus = "off" | "connecting" | "watching" | "error";
+
 /** Ids that stand for a node of the namespace (not a community or a hyperedge). */
 const isNode = (id: string) => !id.startsWith(CLUSTER) && !id.startsWith(HYPER);
 
@@ -67,7 +83,7 @@ async function analyze(
 }
 
 export function GraphView({ seed }: { seed?: string }) {
-  const { client, namespace, revision, newNode, newEdge, confirm, changed, toast, supports } = useStudio();
+  const { client, connection, namespace, revision, newNode, newEdge, confirm, changed, toast, supports } = useStudio();
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const minimap = useRef<HTMLCanvasElement>(null);
@@ -101,6 +117,24 @@ export function GraphView({ seed }: { seed?: string }) {
   const hyperedgesOn = supports("hyperedges") && showHyperedges;
   const { busy, run } = useTask();
   const theme = useThemeVersion();
+  // Live traversal: walks streamed by the engine, played back on this graph.
+  const canLive = supports("live.traversal") && !isDesktop;
+  const [liveStatus, setLiveStatus] = useState<LiveStatus>("off");
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [feed, setFeed] = useState<FeedEntry[]>([]);
+  const [liveCounts, setLiveCounts] = useState({ walks: 0, steps: 0, lost: 0 });
+  const [sources, setSources] = useState<string[]>([]);
+  const [mutedSources, setMutedSources] = useState(new Set<string>());
+  const muted = useRef(mutedSources);
+  muted.current = mutedSources;
+  const liveAbort = useRef<AbortController | null>(null);
+  const player = useRef(new WalkPlayer());
+  /** Nodes and facts walks brought in, kept when the expansion loads again. */
+  const liveNodes = useRef(new Map<string, Node>());
+  const liveEdges = useRef(new Map<string, Edge>());
+  const known = useRef({ nodes, edges });
+  known.current = { nodes, edges };
+  const drawnIds = useRef(new Set<string>());
 
   const expand = useCallback((id: string) => {
     rootRequest.current++;
@@ -201,8 +235,8 @@ export function GraphView({ seed }: { seed?: string }) {
     void loadExpandedGraph(client.namespace(namespace), expanded, filter, signal)
       .then((result) => {
         if (signal.aborted) return;
-        setNodes(result.nodes);
-        setEdges(result.edges);
+        setNodes(new Map([...liveNodes.current, ...result.nodes]));
+        setEdges(new Map([...liveEdges.current, ...result.edges]));
         setError(null);
       })
       .catch((problem) => {
@@ -343,7 +377,171 @@ export function GraphView({ seed }: { seed?: string }) {
 
   useEffect(() => {
     engine.current?.setData(drawn.nodes, drawn.edges);
+    drawnIds.current = new Set(drawn.nodes.map((node) => node.id));
   }, [drawn]);
+
+  // ------------------------------------------------------------ live traversal
+
+  /** Brings in what a walk reaches that is not loaded yet, read quietly. */
+  const bringIn = useCallback(
+    async (batch: LiveBatch) => {
+      const { nodes: ids, edges: edgeIds } = walked(batch);
+      const nodesMissing = ids.filter((id) => !known.current.nodes.has(id)).slice(0, 300);
+      const edgesMissing = edgeIds.filter((id) => !known.current.edges.has(id)).slice(0, 300);
+      if (nodesMissing.length === 0 && edgesMissing.length === 0) return false;
+      const read = await client.request<{ nodes: (Node | null)[]; edges: (Edge | null)[] }>(
+        "POST",
+        `/v1/${encodeURIComponent(namespace)}/read-many`,
+        { nodes: nodesMissing, edges: edgesMissing },
+        { [QUIET_HEADER]: "1" },
+      );
+      let grew = false;
+      read.nodes.forEach((node) => {
+        if (node && !known.current.nodes.has(node.id)) {
+          liveNodes.current.set(node.id, node);
+          grew = true;
+        }
+      });
+      read.edges.forEach((edge) => {
+        if (edge && !known.current.edges.has(edge.id)) {
+          liveEdges.current.set(edge.id, edge);
+          grew = true;
+        }
+      });
+      if (!grew) return false;
+      setNodes((current) => new Map([...current, ...liveNodes.current]));
+      setEdges((current) => new Map([...current, ...liveEdges.current]));
+      return true;
+    },
+    [client, namespace],
+  );
+
+  const stopLive = useCallback(() => {
+    liveAbort.current?.abort();
+    liveAbort.current = null;
+    setQuietReads(false);
+    setLiveStatus("off");
+  }, []);
+
+  const startLive = useCallback(async () => {
+    liveAbort.current?.abort();
+    const controller = new AbortController();
+    liveAbort.current = controller;
+    setLiveError(null);
+    setLiveStatus("connecting");
+    // This view's own reads stay out of what it watches.
+    setQuietReads(true);
+    // The session's newest token: the client renews it and keeps it there.
+    const saved = loadConnection();
+    const token = saved && saved.url === connection.url ? saved.token : connection.token;
+    const base = connection.url.split(",")[0].trim();
+    // Batches play in the order they came, each once what it reaches is drawn.
+    let queue = Promise.resolve();
+    const take = (batch: LiveBatch) => {
+      const source = batch.activity?.source ?? "other";
+      setSources((list) => (list.includes(source) ? list : [...list, source].sort()));
+      setLiveCounts((c) => ({ ...c, steps: c.steps + batch.events.length }));
+      if (muted.current.has(source)) return;
+      queue = queue.then(async () => {
+        if (controller.signal.aborted) return;
+        const grew = await bringIn(batch).catch(() => false);
+        // New nodes get a place before the walk reaches them.
+        if (grew) await new Promise((done) => setTimeout(done, 120));
+        if (controller.signal.aborted) return;
+        player.current.add(batch, performance.now());
+        const { nodes: ids, edges: edgeIds } = walked(batch);
+        setLiveCounts((c) => ({ ...c, walks: c.walks + 1 }));
+        setFeed((entries) =>
+          [{ key: Math.random(), at: new Date(), source, by: batch.activity?.by, nodes: ids.length, edges: edgeIds.length }, ...entries].slice(0, FEED),
+        );
+      });
+    };
+    try {
+      const response = await fetch(liveUrl(base, namespace), {
+        headers: { accept: "text/event-stream", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        signal: controller.signal,
+      });
+      if (!response.ok || !response.body) {
+        let message = `${response.status} ${response.statusText}`;
+        try {
+          message = ((await response.json()) as { error?: { message?: string } }).error?.message ?? message;
+        } catch {
+          // The status says enough.
+        }
+        if (response.status === 401 && connection.refresh) {
+          await client.refreshSession().catch(() => undefined);
+          message = "The session was renewed: turn Live on again.";
+        }
+        throw new Error(message);
+      }
+      setLiveStatus("watching");
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = "";
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        const parsed = parseEvents(buffer + chunk.value);
+        buffer = parsed.rest;
+        for (const message of parsed.messages) {
+          if (message.type === "batch") take(message.batch);
+          else setLiveCounts((c) => ({ ...c, lost: c.lost + message.count }));
+        }
+      }
+      if (!controller.signal.aborted) throw new Error("The server ended the stream.");
+    } catch (problem) {
+      if (controller.signal.aborted) return;
+      setQuietReads(false);
+      setLiveError(describeError(problem));
+      setLiveStatus("error");
+    }
+  }, [client, connection, namespace, bringIn]);
+
+  // The walks play on every frame while live; nothing is drawn when idle.
+  const liveOn = liveStatus === "watching" || liveStatus === "connecting";
+  useEffect(() => {
+    if (!liveOn) return;
+    let frame = 0;
+    let lit = false;
+    const tick = () => {
+      const now = performance.now();
+      const walker = player.current;
+      if (walker.busy(now) || lit) {
+        const shown = walker.frame(now, (id) => drawnIds.current.has(id));
+        lit = shown.nodes.size > 0 || shown.edges.size > 0 || shown.tokens.length > 0;
+        engine.current?.pulse(shown.nodes, shown.edges, shown.tokens);
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(frame);
+      player.current.clear();
+      engine.current?.pulse(new Map(), new Map(), []);
+    };
+  }, [liveOn]);
+
+  // A new namespace or server ends the stream; so does leaving the view.
+  useEffect(() => {
+    liveNodes.current.clear();
+    liveEdges.current.clear();
+    setFeed([]);
+    setSources([]);
+    setLiveCounts({ walks: 0, steps: 0, lost: 0 });
+    return () => {
+      liveAbort.current?.abort();
+      liveAbort.current = null;
+      setQuietReads(false);
+      setLiveStatus("off");
+    };
+  }, [client, namespace]);
+
+  const muteSource = (source: string) =>
+    setMutedSources((current) => {
+      const next = new Set(current);
+      if (next.has(source)) next.delete(source);
+      else next.add(source);
+      return next;
+    });
 
   // The node the view was opened on starts selected, once it is drawn.
   const seeded = useRef(false);
@@ -408,6 +606,10 @@ export function GraphView({ seed }: { seed?: string }) {
 
   const clear = () => {
     rootRequest.current++;
+    liveNodes.current.clear();
+    liveEdges.current.clear();
+    setNodes(new Map());
+    setEdges(new Map());
     setExpanded([]);
     setHidden(new Set());
     setCollapsed(new Set());
@@ -641,6 +843,19 @@ export function GraphView({ seed }: { seed?: string }) {
             </label>
           </>
         )}
+        {canLive && (
+          <>
+            <span className="toolbar-sep" />
+            <button
+              className={liveOn ? "graph-live-button active" : "graph-live-button"}
+              onClick={() => (liveOn ? stopLive() : void startLive())}
+              aria-pressed={liveOn}
+              title="Watch reads from any client walk this graph as they happen (nothing is stored)"
+            >
+              <span className={`live-dot ${liveStatus}`} /> Live
+            </button>
+          </>
+        )}
         <span className="toolbar-sep" />
         <div className="graph-filter-anchor" ref={filterBox}>
           <button className={activeFilters ? "graph-filter-button active" : "graph-filter-button"} onClick={() => setFiltersOpen((value) => !value)} aria-expanded={filtersOpen}>
@@ -718,7 +933,7 @@ export function GraphView({ seed }: { seed?: string }) {
           {error}
         </div>
       )}
-      {expanded.length === 0 && (
+      {expanded.length === 0 && visible === 0 && !liveOn && (
         <div className="hint">
           <div className="empty-art" aria-hidden="true" />
           <p>Find a node above, press “Show all”, or create a node.</p>
@@ -730,6 +945,45 @@ export function GraphView({ seed }: { seed?: string }) {
           <p>No loaded item matches the current filters.</p>
           <button className="primary" onClick={() => { setLabelFilter(""); setEdgeFilter(""); setValidAt(""); }}>Reset filters</button>
         </div>
+      )}
+
+      {expanded.length === 0 && visible === 0 && liveOn && (
+        <div className="hint">
+          <div className="empty-art" aria-hidden="true" />
+          <p>{liveStatus === "connecting" ? "Connecting…" : "Waiting for a walk: a query, a recall or a traversal from any client draws here."}</p>
+        </div>
+      )}
+
+      {(liveOn || liveStatus === "error") && (
+        <section className="graph-live-panel" aria-label="Live traversal">
+          <header>
+            <strong><span className={`live-dot ${liveStatus}`} /> Live</strong>
+            <span className="muted small">
+              {liveCounts.walks.toLocaleString()} walks · {liveCounts.steps.toLocaleString()} steps
+              {liveCounts.lost > 0 && <span className="live-lost"> · {liveCounts.lost.toLocaleString()} lost</span>}
+            </span>
+          </header>
+          {liveError && <div className="error small">{liveError}</div>}
+          {sources.length > 0 && (
+            <div className="graph-live-sources">
+              {sources.map((source) => (
+                <label key={source} className="row small nowrap" title="Show or hide the walks of this source">
+                  <input type="checkbox" checked={!mutedSources.has(source)} onChange={() => muteSource(source)} />
+                  <span className="mono">{source}</span>
+                </label>
+              ))}
+            </div>
+          )}
+          <ol className="graph-live-feed">
+            {feed.map((entry) => (
+              <li key={entry.key}>
+                <span className="mono">{entry.source}</span>
+                {entry.by && <span className="muted"> by {entry.by}</span>}
+                <span className="faint"> · {entry.nodes} nodes · {entry.edges} edges · {entry.at.toLocaleTimeString()}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
       )}
 
       {menu && (

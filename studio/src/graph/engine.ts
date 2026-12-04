@@ -44,6 +44,14 @@ export interface GraphEdge extends Omit<EdgeInput, "from" | "to"> {
   bend: number;
 }
 
+/** A walker on its way along an edge (live traversal): `t` from 0 at `from` to 1 at `to`. */
+export interface WalkToken {
+  edge: string;
+  from: string;
+  to: string;
+  t: number;
+}
+
 export type Target = { kind: "node"; id: string } | { kind: "edge"; id: string } | { kind: "canvas" };
 
 export interface Events {
@@ -154,6 +162,7 @@ export class GraphEngine {
   /** Live traversal: how brightly each node and edge glows (0–1). */
   private pulsedNodes = new Map<string, number>();
   private pulsedEdges = new Map<string, number>();
+  private tokens: WalkToken[] = [];
   private hover: Target = { kind: "canvas" };
   private drag: Drag = { kind: "none" };
   private frame = 0;
@@ -290,12 +299,13 @@ export class GraphEngine {
   }
 
   /**
-   * Lights nodes and edges just walked (live traversal), each from 0 to 1;
-   * drawn over the graph at once, nothing moves.
+   * Lights nodes and edges just walked (live traversal), each from 0 to 1,
+   * and draws the walkers still on their way; nothing in the layout moves.
    */
-  pulse(nodes: Map<string, number>, edges: Map<string, number>): void {
+  pulse(nodes: Map<string, number>, edges: Map<string, number>, tokens: WalkToken[] = []): void {
     this.pulsedNodes = nodes;
     this.pulsedEdges = edges;
+    this.tokens = tokens;
     this.request();
   }
 
@@ -994,7 +1004,7 @@ export class GraphEngine {
 
   /** The glow of what was just walked: brighter edges, and a ring and halo on nodes. */
   private drawPulses(): void {
-    if (this.pulsedNodes.size === 0 && this.pulsedEdges.size === 0) return;
+    if (this.pulsedNodes.size === 0 && this.pulsedEdges.size === 0 && this.tokens.length === 0) return;
     const { ctx, palette } = this;
     const { x, y, k } = this.transform;
     ctx.save();
@@ -1021,8 +1031,76 @@ export class GraphEngine {
       hexagon(ctx, node.x, node.y, node.size + 5 / k);
       ctx.stroke();
     }
+    for (const token of this.tokens) this.drawToken(token);
     ctx.restore();
     ctx.globalAlpha = 1;
+  }
+
+  /** Where a walker is along its edge, `t` from its `from` end, in world space; null when not drawn. */
+  private along(token: WalkToken, t: number): Point | null {
+    const from = this.byId.get(token.from);
+    const to = this.byId.get(token.to);
+    if (!from || !to || from.x === undefined || from.y === undefined || to.x === undefined || to.y === undefined) return null;
+    const edge = this.edgeById.get(token.edge);
+    if (!edge || edge.source === edge.target || edge.bend === 0) {
+      return { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+    }
+    const { a, b, c } = this.curve(edge);
+    // The curve runs source to target; a walk may go against it.
+    const u = edge.source.id === token.from ? t : 1 - t;
+    const v = 1 - u;
+    return { x: v * v * a.x + 2 * v * u * c.x + u * u * b.x, y: v * v * a.y + 2 * v * u * c.y + u * u * b.y };
+  }
+
+  /** A walker: the stretch of edge it has covered, lit, and a bright head with a short tail. */
+  private drawToken(token: WalkToken): void {
+    const { ctx, palette } = this;
+    const k = this.transform.k;
+    const t = token.t * token.t * (3 - 2 * token.t);
+    const head = this.along(token, t);
+    if (!head) return;
+    const samples = 16;
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = palette.accent;
+    ctx.lineWidth = 3 / Math.sqrt(k);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    for (let i = 0; i <= samples; i++) {
+      const point = this.along(token, (t * i) / samples)!;
+      if (i === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    }
+    ctx.stroke();
+    const radius = 5.5 / Math.sqrt(k);
+    // The tail: fading dots behind the head.
+    for (let i = 1; i <= 4; i++) {
+      const back = this.along(token, Math.max(0, t - i * 0.05));
+      if (!back) continue;
+      ctx.globalAlpha = 0.45 * (1 - i / 5);
+      ctx.fillStyle = palette.accent;
+      ctx.beginPath();
+      ctx.arc(back.x, back.y, radius * (1 - i * 0.15), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const glow = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, radius * 3.2);
+    glow.addColorStop(0, palette.accent);
+    glow.addColorStop(1, "transparent");
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, radius * 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = palette.accent;
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = palette.text;
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, radius * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineCap = "butt";
   }
 
   /** Interaction detail kept in the 2D overlay above the large WebGL graph. */

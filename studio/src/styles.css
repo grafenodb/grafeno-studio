@@ -6078,159 +6078,77 @@ button.primary {
   margin-left: -4px;
 }
 
-/* Live traversal: the walked part of the graph, glowing as it is walked. */
-.live-view {
-  height: 100%;
-  min-height: 0;
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
-  gap: var(--space-3);
-  padding: var(--space-4);
-}
-
-.live-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-}
-
-.live-head h1 {
-  margin: 0 0 4px;
-}
-
-.live-head p {
-  margin: 0;
-  max-width: 70ch;
-}
-
-.live-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.live-status {
+/* Live traversal in the Graph view: the toggle and the panel of walks. */
+.graph-live-button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--muted);
-  font-size: 13px;
-  margin-right: var(--space-2);
 }
 
-.live-status:not(.watching) .live-dot {
-  background: var(--muted);
+.graph-live-button.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.graph-live-button .live-dot:not(.watching) {
+  background: var(--faint, var(--muted));
   box-shadow: none;
   animation: none;
 }
 
-.live-stage {
-  min-height: 0;
+.graph-live-panel {
+  position: absolute;
+  left: var(--clear-left, 14px);
+  bottom: calc(var(--gap) + 40px);
+  z-index: 3;
+  width: min(360px, calc(100% - 28px));
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(240px, 28%);
-  border: 1px solid var(--border);
+  gap: 8px;
+  padding: 10px 12px;
   border-radius: var(--radius);
-  overflow: hidden;
-  background: var(--panel-solid);
+  background: var(--glass);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
 }
 
-.live-canvas {
-  position: relative;
-  min-height: 320px;
-  border-right: 1px solid var(--border);
-}
-
-.live-canvas canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.live-empty {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  padding: var(--space-5);
-  text-align: center;
-  pointer-events: none;
-}
-
-.live-side {
-  min-height: 0;
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
-}
-
-.live-counts {
+.graph-live-panel header {
   display: flex;
-  gap: var(--space-3);
-  padding: 10px var(--space-3);
-  border-bottom: 1px solid var(--border);
-  font-size: 13px;
-  color: var(--muted);
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
 }
 
-.live-counts strong {
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
+.graph-live-panel header strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
-.live-counts .live-lost strong {
+.graph-live-panel .live-lost {
   color: var(--danger);
 }
 
-.live-sources {
+.graph-live-sources {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 12px;
-  padding: 8px var(--space-3);
-  border-bottom: 1px solid var(--border);
+  gap: 4px 12px;
 }
 
-.live-source {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-}
-
-.live-feed {
+.graph-live-feed {
   margin: 0;
   padding: 0;
   list-style: none;
-  overflow-y: auto;
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+  max-height: 120px;
+  overflow: hidden;
 }
 
-.live-feed li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 6px;
-  padding: 6px var(--space-3);
-  border-bottom: 1px solid var(--border);
-}
-
-.live-source-name {
-  color: var(--accent);
-  font-size: 12px;
-}
-
-.live-feed-count {
-  flex-basis: 100%;
-}
-
-@media (max-width: 760px) {
-  .live-stage {
-    grid-template-columns: 1fr;
-    grid-template-rows: minmax(320px, 1fr) minmax(200px, 40%);
-  }
-
-  .live-canvas {
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-  }
+.graph-live-feed li {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

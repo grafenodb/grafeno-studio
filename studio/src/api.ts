@@ -147,6 +147,26 @@ export function memberUrls(url: string): string[] {
   return url.split(",").map((member) => member.trim().replace(/\/+$/, "")).filter((member) => member !== "");
 }
 
+/**
+ * While set, every request the Studio sends carries `X-Grafeno-Quiet`, so
+ * its own reads stay out of the live traversal it is watching.
+ */
+let quietReads = false;
+
+export function setQuietReads(quiet: boolean): void {
+  quietReads = quiet;
+}
+
+/** `fetch`, with the quiet header added while the Studio watches live traversal. */
+export function quietFetch(base: typeof fetch = (...args) => fetch(...args)): typeof fetch {
+  return (input, init) => {
+    if (!quietReads) return base(input, init);
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    headers.set("x-grafeno-quiet", "1");
+    return base(input, { ...init, headers });
+  };
+}
+
 export function clientFor(connection: Connection): Grafeno {
   // In the desktop app, requests go through the app (no CORS; a database
   // file answers from the engine the app started for it).
@@ -156,7 +176,7 @@ export function clientFor(connection: Connection): Grafeno {
     token: connection.refresh ? undefined : connection.token || undefined,
     session: connection.refresh ? { access_token: connection.token, refresh_token: connection.refresh } : undefined,
     onSession: connection.refresh ? (tokens) => keepTokens(connection.url, tokens) : undefined,
-    fetch: isDesktop ? desktopFetch : undefined,
+    fetch: quietFetch(isDesktop ? desktopFetch : undefined),
   });
 }
 

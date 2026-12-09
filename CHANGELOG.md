@@ -11,6 +11,30 @@ Each version says which engines it works with. It speaks to engines only
 through their HTTP API, checks each one on connecting (`GET /v1/about`),
 and hides what an engine lacks.
 
+## Unreleased
+
+- **Added**: a node limit beside **Show all** in the Graph view: 60, 200,
+  500, 1,000 or 5,000 nodes, or **No limit** for every node, with the facts
+  between them. The choice is kept.
+- **Added**: **Refresh** in the Graph view (toolbar, right-click menu and
+  `R`): what is drawn is read again, keeping the drawing, its layout and
+  its pins; so are the namespace's counts.
+- **Changed**: the Graph view stays drawn while other views or tabs are
+  shown, and Live keeps watching; coming back finds the graph as it was.
+- **Added**: tasks an agent holds (reserved or in progress) are drawn with
+  a dashed ring and a small square in the holder's color, and named
+  "held by …".
+- **Fixed**: hiding an agent or a source in Live now hides it at once: its
+  queued walks stop, and its entries leave the list (they kept playing).
+- **Added**: under each namespace in the sidebar, **Held tasks** (the tasks
+  agents hold, with who holds each), **Facts**, **Hyperedges** and
+  **Engrams** lists, besides Nodes, Graph and Query. Facts and
+  hyperedges show the nodes they connect; a node opens in the Explorer
+  tab and the list's tab stays open. Engrams are listed strongest first.
+  **Facts** used to open the Graph view, which now has its own entry.
+- **Added**: a **Held tasks** filter in the Explorer, and "held by …" on
+  tasks in its list.
+
 ## 0.7.0 (2026-12-09)
 
 The engrams and the associative palace of engine 0.10.0, live traversal

@@ -12,6 +12,7 @@ import { Graph3DEngine } from "../graph/engine3d.ts";
 import { loadExpandedGraph } from "../graph/expansion.ts";
 import { cssVar, enginePalette, useThemeVersion } from "../graph/theme.ts";
 import { Icon, type IconName } from "../icons.tsx";
+import { ENGRAM, engramStrength, holderOf } from "../graph/engram.ts";
 import { HYPER, type LiveBatch, QUIET_HEADER, WalkPlayer, hyperLink, liveUrl, made, parseEvents, walked, whoOf } from "../live.ts";
 import { useTask } from "../ui.tsx";
 
@@ -49,19 +50,6 @@ type Analysis = { values: Map<string, number>; groups: number; max: number };
 type Menu = { x: number; y: number; target: Target; nodes: string[] };
 
 const CLUSTER = "cluster:";
-/** The label of an engram: a hyperedge joining memories used together. */
-const ENGRAM = "Engram";
-
-/** Strength an engram loses by half when unused this long (the engine's default). */
-const ENGRAM_HALF_LIFE_MS = 90 * 86_400_000;
-
-/** An engram's strength now: its strength at its last activation, faded since. */
-function engramStrength(hyperedge: HyperEdge, now: number): number {
-  const strength = typeof hyperedge.props.strength === "number" ? hyperedge.props.strength : 0.5;
-  const last = typeof hyperedge.props.last_activation === "string" ? Date.parse(hyperedge.props.last_activation) : NaN;
-  const age = Number.isFinite(last) ? Math.max(0, now - last) : 0;
-  return Math.max(0, Math.min(1, strength * 0.5 ** (age / ENGRAM_HALF_LIFE_MS)));
-}
 
 /** Hyperedges read for the nodes drawn, at most. */
 const MAX_HYPEREDGES = 500;
@@ -88,6 +76,14 @@ function whoColor(who: string | undefined): string | undefined {
   for (const char of who) hash = (hash * 31 + char.charCodeAt(0)) | 0;
   return cssVar(`--series-${(Math.abs(hash) % 8) + 1}`);
 }
+
+/** How many nodes “Show all” draws; `all` draws every node. */
+const LIMITS = ["60", "200", "500", "1000", "5000", "all"] as const;
+type Limit = (typeof LIMITS)[number];
+const LIMIT_KEY = "grafeno.graph.limit";
+/** Facts read for a limited “Show all”, per node drawn, at most. */
+const FACTS_PER_NODE = 20;
+
 
 /** A hyperedge being made from the nodes selected: its label and a role for each. */
 interface Draft {
@@ -125,6 +121,14 @@ export function GraphView({ seed }: { seed?: string }) {
   const [mode, setMode] = useState<"2d" | "3d">(() => (localStorage.getItem("grafeno.graph.mode") === "3d" ? "3d" : "2d"));
   const [spin, setSpin] = useState(true);
   const rootRequest = useRef(0);
+  const [limit, setLimit] = useState<Limit>(() => {
+    const saved = localStorage.getItem(LIMIT_KEY);
+    return (LIMITS as readonly string[]).includes(saved ?? "") ? (saved as Limit) : "60";
+  });
+  /** What “Show all” read: drawn with what expansions and walks bring. */
+  const bulk = useRef<{ nodes: Map<string, Node>; edges: Map<string, Edge>; limit: Limit } | null>(null);
+  /** Bumped to read the drawn graph again without clearing it. */
+  const [reload, setReload] = useState(0);
   // A seed may be a hyperedge (`hyperedge:<id>`): its participants are drawn.
   const seedNode = seed && !seed.startsWith(HYPER) ? seed : undefined;
   const [expanded, setExpanded] = useState<string[]>(seedNode ? [seedNode] : []);
@@ -190,7 +194,7 @@ export function GraphView({ seed }: { seed?: string }) {
     setExpanded((current) => (current.includes(id) ? current : [...current, id]));
   }, []);
 
-  useEffect(() => () => { rootRequest.current++; }, [client, namespace]);
+  useEffect(() => () => { rootRequest.current++; bulk.current = null; }, [client, namespace]);
   const names = useMemo(() => new Map([...nodes.values()].map((node) => [node.id, displayName(node)])), [nodes]);
   const nameOf = (id: string) => names.get(id) ?? id;
   const labelOptions = useMemo(() => [...new Set([...nodes.values()].flatMap((node) => node.labels))].sort(), [nodes]);
@@ -294,8 +298,8 @@ export function GraphView({ seed }: { seed?: string }) {
     void loadExpandedGraph(client.namespace(namespace), expanded, filter, signal)
       .then((result) => {
         if (signal.aborted) return;
-        setNodes(new Map([...liveNodes.current, ...result.nodes]));
-        setEdges(new Map([...liveEdges.current, ...result.edges]));
+        setNodes(new Map([...(bulk.current?.nodes ?? []), ...liveNodes.current, ...result.nodes]));
+        setEdges(new Map([...(bulk.current?.edges ?? []), ...liveEdges.current, ...result.edges]));
         setError(null);
       })
       .catch((problem) => {
@@ -305,7 +309,7 @@ export function GraphView({ seed }: { seed?: string }) {
         if (!signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [client, namespace, expanded, validAt, revision]);
+  }, [client, namespace, expanded, validAt, revision, reload]);
 
   // The hyperedges of the nodes loaded, in one query.
   useEffect(() => {
@@ -382,7 +386,16 @@ export function GraphView({ seed }: { seed?: string }) {
         clusters.set(group, (clusters.get(group) ?? 0) + 1);
         continue;
       }
-      out.push({ id: node.id, name: displayName(node), color: colorOf(node.id), size: sizeOf(node.id), ring: expanded.includes(node.id) });
+      const holder = holderOf(node);
+      out.push({
+        id: node.id,
+        name: holder ? `${displayName(node)} · held by ${holder}` : displayName(node),
+        color: colorOf(node.id),
+        size: sizeOf(node.id),
+        ring: expanded.includes(node.id),
+        // Always set, so a task let go loses its mark.
+        held: holder ? (whoColor(holder) ?? cssVar("--accent")) : undefined,
+      });
     }
     for (const [group, count] of clusters) {
       out.push({
@@ -536,6 +549,8 @@ export function GraphView({ seed }: { seed?: string }) {
       if (muted.current.has(source) || (who && muted.current.has(`@${who}`))) return;
       queue = queue.then(async () => {
         if (controller.signal.aborted) return;
+        // Hidden while it waited its turn: it does not play.
+        if (muted.current.has(source) || (who && muted.current.has(`@${who}`))) return;
         const grew = await bringIn(batch).catch(() => false);
         // New nodes get a place before the walk reaches them.
         if (grew) await new Promise((done) => setTimeout(done, 120));
@@ -638,9 +653,14 @@ export function GraphView({ seed }: { seed?: string }) {
     setMutedSources((current) => {
       const next = new Set(current);
       if (next.has(source)) next.delete(source);
-      else next.add(source);
+      else {
+        next.add(source);
+        // What it queued stops now, not once the queue drains.
+        player.current.drop((lane) => (source.startsWith("@") ? lane.who === source.slice(1) : lane.source === source));
+      }
       return next;
     });
+  const shownFeed = feed.filter((entry) => !mutedSources.has(entry.source) && !(entry.who && mutedSources.has(`@${entry.who}`)));
 
   // The node (or hyperedge) the view was opened on starts selected, once it is drawn.
   const seeded = useRef(false);
@@ -673,10 +693,19 @@ export function GraphView({ seed }: { seed?: string }) {
     [client, namespace],
   );
 
-  // Opened on a hyperedge: draw it.
+  // Opened on a hyperedge: draw it. The view stays mounted, so a later
+  // seed (another node or hyperedge to show) is added to what is drawn.
+  const firstSeed = useRef(seed);
   useEffect(() => {
-    if (seed?.startsWith(HYPER)) void showHyperedge(seed.slice(HYPER.length));
-    // Only the seed the view opened with.
+    if (!seed) return;
+    if (seed.startsWith(HYPER)) {
+      void showHyperedge(seed.slice(HYPER.length));
+      return;
+    }
+    if (seed === firstSeed.current) return;
+    firstSeed.current = undefined;
+    pendingSelect.current = seed;
+    expand(seed);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed]);
 
@@ -770,22 +799,71 @@ export function GraphView({ seed }: { seed?: string }) {
     }
   };
 
-  const showAll = () => {
+  /** Reads up to `wanted` nodes (every one for `all`) and the facts between them. */
+  const readBulk = useCallback(
+    async (wanted: Limit) => {
+      const ns = client.namespace(namespace);
+      const most = wanted === "all" ? Infinity : Number(wanted);
+      const nodesRead = new Map<string, Node>();
+      let after: string | undefined;
+      do {
+        const page = await ns.listNodes({ after, limit: Math.min(1000, most - nodesRead.size) });
+        for (const node of page.items) nodesRead.set(node.id, node);
+        after = page.next ?? undefined;
+      } while (after && nodesRead.size < most);
+      const edgesRead = new Map<string, Edge>();
+      const scan = wanted === "all" ? Infinity : Math.max(2000, most * FACTS_PER_NODE);
+      let scanned = 0;
+      after = undefined;
+      do {
+        const page = await ns.listEdges({ after, limit: 1000, ...(validAt ? { valid_at: validAt } : {}) });
+        scanned += page.items.length;
+        for (const edge of page.items) if (nodesRead.has(edge.from) && nodesRead.has(edge.to)) edgesRead.set(edge.id, edge);
+        after = page.next ?? undefined;
+      } while (after && scanned < scan);
+      return { nodes: nodesRead, edges: edgesRead, limit: wanted };
+    },
+    [client, namespace, validAt],
+  );
+
+  const showAll = (wanted: Limit = limit) => {
     const request = ++rootRequest.current;
     return run(async () => {
       try {
-        const page = await client.namespace(namespace).listNodes({ limit: 60 });
+        const read = await readBulk(wanted);
         if (request !== rootRequest.current) return;
+        bulk.current = read;
         setHidden(new Set());
-        setExpanded(page.items.map((node) => node.id));
+        setExpanded([]);
+        setReload((n) => n + 1);
       } catch (problem) {
         if (request === rootRequest.current) throw problem;
       }
     });
   };
 
+  /** Reads what is drawn again (and what “Show all” drew), keeping the drawing. */
+  const refresh = () =>
+    run(async () => {
+      if (bulk.current) {
+        const request = rootRequest.current;
+        const read = await readBulk(bulk.current.limit);
+        if (request !== rootRequest.current) return;
+        bulk.current = read;
+      }
+      // The whole Studio reads again (the namespace's counts too).
+      changed();
+    });
+
+  const chooseLimit = (wanted: Limit) => {
+    setLimit(wanted);
+    localStorage.setItem(LIMIT_KEY, wanted);
+    void showAll(wanted);
+  };
+
   const clear = () => {
     rootRequest.current++;
+    bulk.current = null;
     liveNodes.current.clear();
     liveEdges.current.clear();
     liveHyperedges.current.clear();
@@ -873,6 +951,8 @@ export function GraphView({ seed }: { seed?: string }) {
       engine.current?.select([]);
     } else if (key === "delete" && selected.length > 0) {
       void deleteNodes(selected);
+    } else if (key === "r" && !event.ctrlKey && !event.metaKey) {
+      void refresh();
     } else if (key === "f") {
       engine.current?.fit(true, selected.length > 1 ? selected : undefined);
     } else if (key === "h" && selected.length > 0) {
@@ -942,6 +1022,7 @@ export function GraphView({ seed }: { seed?: string }) {
       { icon: "fit", label: "Fit to screen", hint: "F", run: () => e?.fit(true) },
       { icon: "graph", label: "Lay out again", run: () => e?.reheat() },
       { icon: "pin", label: "Unpin all", run: () => e?.unpinAll() },
+      { icon: "refresh", label: "Refresh", hint: "R", run: () => void refresh() },
       ...(hidden.size > 0 ? [{ icon: "undo" as IconName, label: `Show ${hidden.size} hidden`, run: () => setHidden(new Set()) }] : []),
       ...(collapsed.size > 0 ? [{ icon: "cluster" as IconName, label: "Expand every community", run: () => setCollapsed(new Set()) }] : []),
       ...(groups && collapsed.size === 0
@@ -990,9 +1071,23 @@ export function GraphView({ seed }: { seed?: string }) {
             />
           </div>
           <button onClick={() => void addFromSearch()}>Add</button>
-          <button onClick={() => void showAll()} disabled={busy} title="Draw the first 60 nodes and their facts">
+          <button onClick={() => void showAll()} disabled={busy} title={limit === "all" ? "Draw every node and the facts between them" : `Draw the first ${limit} nodes and the facts between them`}>
             Show all
           </button>
+          <select
+            className="graph-limit"
+            value={limit}
+            onChange={(e) => chooseLimit(e.target.value as Limit)}
+            disabled={busy}
+            title="How many nodes “Show all” draws"
+            aria-label="Nodes to draw"
+          >
+            {LIMITS.map((value) => (
+              <option key={value} value={value}>
+                {value === "all" ? "No limit" : `${Number(value).toLocaleString()} nodes`}
+              </option>
+            ))}
+          </select>
         </div>
         <span className="toolbar-sep" />
         <button className="primary" onClick={() => newNode({ onCreated: (id) => expand(id) })}>
@@ -1143,6 +1238,9 @@ export function GraphView({ seed }: { seed?: string }) {
           <button className="ghost icon-button" onClick={() => engine.current?.unpinAll()} title="Unpin every node">
             <Icon name="pin" />
           </button>
+          <button className="ghost icon-button" onClick={() => void refresh()} disabled={busy} title="Refresh: read what is drawn again, keeping the drawing (R)">
+            <Icon name="refresh" />
+          </button>
           {mode === "2d" && (
             <button className={showMap ? "ghost icon-button active" : "ghost icon-button"} onClick={() => setShowMap((v) => !v)} title="Minimap">
               <Icon name="map" />
@@ -1223,7 +1321,7 @@ export function GraphView({ seed }: { seed?: string }) {
             </div>
           )}
           <ol className="graph-live-feed">
-            {feed.map((entry) => (
+            {shownFeed.map((entry) => (
               <li key={entry.key}>
                 {entry.who && (
                   <strong className="graph-live-who" style={{ color: whoColor(entry.who) }}>{entry.who} </strong>

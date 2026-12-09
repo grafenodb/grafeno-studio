@@ -12,7 +12,7 @@ export interface WorkspaceDocumentState {
 
 const VERSION = 1;
 const MAX_DOCUMENTS = 12;
-const VIEWS = new Set(["overview", "explorer", "graph", "scripts", "search", "memory", "admin", "cluster", "access"]);
+const VIEWS = new Set(["overview", "explorer", "graph", "scripts", "search", "memory", "admin", "cluster", "access", "facts", "hyperedges", "engrams"]);
 
 export function workspaceDocument(view: string, namespace: string, param?: string): WorkspaceDocument {
   const cleanView = VIEWS.has(view) ? view : "overview";

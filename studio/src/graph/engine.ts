@@ -26,6 +26,11 @@ export interface NodeInput {
   shape?: "node" | "hyper" | "engram";
   /** An engram's strength now, 0 to 1. */
   strength?: number;
+  /**
+   * A task an agent holds (reserved or in progress): the holder's color,
+   * drawn as a dashed ring around the node.
+   */
+  held?: string;
 }
 
 export interface EdgeInput {
@@ -137,6 +142,26 @@ export function diamond(ctx: CanvasRenderingContext2D, x: number, y: number, rad
  * A hyperedge: a diamond with a dashed rim and a cross inside, with
  * `ring` (0–1) for how lit it is (selected or focused).
  */
+/**
+ * Marks a task an agent holds: a dashed ring in the holder's color and a
+ * small filled square (a lock) at its top right.
+ */
+export function drawHeld(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, k: number, dimmed: boolean): void {
+  ctx.save();
+  ctx.globalAlpha = dimmed ? 0.25 : 1;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.4 / k;
+  ctx.setLineDash([5 / k, 3 / k]);
+  ctx.beginPath();
+  ctx.arc(x, y, r + 7 / k, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  const side = Math.max(4 / k, r * 0.42);
+  ctx.fillStyle = color;
+  ctx.fillRect(x + r * 0.7, y - r * 0.7 - side, side, side);
+  ctx.restore();
+}
+
 /**
  * Draws an engram: a core and rings around it, brighter and wider the
  * stronger it is, so strong groups of memories stand out and fading ones fade.
@@ -395,7 +420,7 @@ export class GraphEngine {
       this.edges.map((edge) => ({ from: edge.source.id, to: edge.target.id })),
       changed ? (fresh.length === this.nodes.length ? 1 : 0.6) : 0,
     );
-    this.decorated = this.nodes.filter((node) => node.ring || node.count !== undefined);
+    this.decorated = this.nodes.filter((node) => node.ring || node.count !== undefined || node.held !== undefined);
     this.labelPriority = [...this.nodes].sort((a, b) => (this.neighbors.get(b.id)?.size ?? 0) - (this.neighbors.get(a.id)?.size ?? 0));
     if (usesWebGL(this.nodes.length) && this.webgl === undefined) this.webgl = WebGLGraphRenderer.create(this.canvas);
     this.useWebgl = usesWebGL(this.nodes.length, this.webgl !== null && this.webgl !== undefined);
@@ -1134,6 +1159,7 @@ export class GraphEngine {
         ctx.arc(nx, ny, r + 3.5, 0, Math.PI * 2);
         ctx.stroke();
       }
+      if (node.held) drawHeld(ctx, nx, ny, r, node.held, k, dimmed);
       if (selected) {
         ctx.lineWidth = 2.2 / k;
         ctx.strokeStyle = palette.accent;
@@ -1367,6 +1393,7 @@ export class GraphEngine {
       ctx.lineWidth = (selected ? 2.2 : 1.2) / k;
       hexagon(ctx, nx, ny, node.size + (selected ? 6 / k : 3 / k));
       ctx.stroke();
+      if (node.held) drawHeld(ctx, nx, ny, node.size, node.held, k, false);
       if (node.pinned) {
         ctx.fillStyle = palette.text;
         ctx.beginPath();

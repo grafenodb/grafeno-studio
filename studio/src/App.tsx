@@ -32,6 +32,8 @@ import { MemoryView } from "./views/MemoryView.tsx";
 import { OverviewView } from "./views/OverviewView.tsx";
 import { PalaceView } from "./views/PalaceView.tsx";
 import { ScriptsView } from "./views/ScriptsView.tsx";
+import { FactsView } from "./views/FactsView.tsx";
+import { HyperedgesView } from "./views/HyperedgesView.tsx";
 import { SearchView } from "./views/SearchView.tsx";
 import { StorageView } from "./views/StorageView.tsx";
 import { StartView } from "./views/StartView.tsx";
@@ -47,7 +49,7 @@ import {
 export { useStudio };
 
 /** The views; `needs` is the engine capability a view uses (hidden without it). */
-const VIEWS: { id: string; title: string; icon: IconName; hint: string; needs?: string }[] = [
+const VIEWS: { id: string; title: string; icon: IconName; hint: string; needs?: string; nav?: false }[] = [
   { id: "overview", title: "Overview", icon: "overview", hint: "Namespaces and what they hold" },
   { id: "explorer", title: "Explorer", icon: "explorer", hint: "Browse, create and edit nodes" },
   { id: "graph", title: "Graph", icon: "graph", hint: "Draw and connect the graph" },
@@ -59,12 +61,14 @@ const VIEWS: { id: string; title: string; icon: IconName; hint: string; needs?: 
   { id: "storage", title: "Storage", icon: "disk", hint: "Disk use, compaction and storage migrations", needs: "storage" },
   { id: "cluster", title: "Cluster", icon: "cluster", hint: "Members, Raft groups, lag, where namespaces live", needs: "cluster" },
   { id: "access", title: "Access", icon: "access", hint: "Users, roles and their privileges", needs: "roles" },
+  // Opened from a namespace in the sidebar, not from the toolbar.
+  { id: "facts", title: "Facts", icon: "link", hint: "The facts of a namespace and the nodes they connect", nav: false },
+  { id: "hyperedges", title: "Hyperedges", icon: "link", hint: "Facts relating several nodes, each in a role", needs: "hyperedges", nav: false },
+  { id: "engrams", title: "Engrams", icon: "memory", hint: "Memories used together, strongest first", needs: "engrams", nav: false },
 ];
 
 function parseHash(): { view: string; param?: string } {
   const [raw, param] = window.location.hash.replace(/^#\/?/, "").split("/");
-  // Hyperedges are drawn and edited in the Graph view.
-  if (raw === "hyperedges") return { view: "graph", param: param ? `hyperedge:${decodeURIComponent(param)}` : undefined };
   const view = raw === "query" ? "scripts" : raw;
   const known = VIEWS.find((v) => v.id === view);
   return { view: known ? known.id : "overview", param: param ? decodeURIComponent(param) : undefined };
@@ -485,6 +489,12 @@ export function App() {
   const [namespaceForm, setNamespaceForm] = useState(false);
   const [palette, setPalette] = useState(false);
   const [scriptsOpened, setScriptsOpened] = useState(() => parseHash().view === "scripts");
+  // The graph stays drawn (and Live keeps watching) while other views are shown.
+  const [graphOpened, setGraphOpened] = useState(() => parseHash().view === "graph");
+  const [graphSeed, setGraphSeed] = useState<string | undefined>(() => (parseHash().view === "graph" ? parseHash().param : undefined));
+  useEffect(() => {
+    if (route.view === "graph" && route.param) setGraphSeed(route.param);
+  }, [route]);
   const [collapsed, setCollapsed] = useState(() => readSetting("grafeno.studio.collapsed", "") === "1");
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const value = Number(readSetting("grafeno.studio.sidebar-width", "224"));
@@ -502,6 +512,7 @@ export function App() {
 
   useEffect(() => {
     if (route.view === "scripts") setScriptsOpened(true);
+    if (route.view === "graph") setGraphOpened(true);
   }, [route.view]);
 
   // The database file open in the desktop app, when the Studio runs there.
@@ -893,7 +904,7 @@ export function App() {
               event.preventDefault();
             }}
           >
-            {VIEWS.filter((item) => !item.needs || studio.supports(item.needs)).map((item) => (
+            {VIEWS.filter((item) => item.nav !== false && (!item.needs || studio.supports(item.needs))).map((item) => (
               <a key={item.id} href={`#/${item.id}`} className={item.id === view ? "toolbar-item active" : "toolbar-item"} title={item.hint}>
                 <Icon name={item.icon} size={20} />
                 <span>{item.title}</span>
@@ -948,8 +959,26 @@ export function App() {
                       <a href="#/explorer" onClick={() => setNamespace(info.name)} className={info.name === current && view === "explorer" ? "active" : ""}>
                         <Icon name="node" size={13} /> Nodes <span>{info.nodes.toLocaleString()}</span>
                       </a>
-                      <a href="#/graph" onClick={() => setNamespace(info.name)} className={info.name === current && view === "graph" ? "active" : ""}>
+                      {studio.supports("collaboration") && (
+                        <a href="#/explorer/held" onClick={() => setNamespace(info.name)} className={info.name === current && view === "explorer" && route.param === "held" ? "active" : ""}>
+                          <Icon name="pin" size={13} /> Held tasks
+                        </a>
+                      )}
+                      <a href="#/facts" onClick={() => setNamespace(info.name)} className={info.name === current && view === "facts" ? "active" : ""}>
                         <Icon name="link" size={13} /> Facts <span>{info.edges.toLocaleString()}</span>
+                      </a>
+                      {studio.supports("hyperedges") && (
+                        <a href="#/hyperedges" onClick={() => setNamespace(info.name)} className={info.name === current && view === "hyperedges" ? "active" : ""}>
+                          <Icon name="link" size={13} /> Hyperedges
+                        </a>
+                      )}
+                      {studio.supports("engrams") && (
+                        <a href="#/engrams" onClick={() => setNamespace(info.name)} className={info.name === current && view === "engrams" ? "active" : ""}>
+                          <Icon name="memory" size={13} /> Engrams
+                        </a>
+                      )}
+                      <a href="#/graph" onClick={() => setNamespace(info.name)} className={info.name === current && view === "graph" ? "active" : ""}>
+                        <Icon name="graph" size={13} /> Graph
                       </a>
                       <a href="#/scripts" onClick={() => setNamespace(info.name)} className={info.name === current && view === "scripts" ? "active" : ""}>
                         <Icon name="scripts" size={13} /> Query
@@ -1005,9 +1034,11 @@ export function App() {
           {documents.map((document) => {
             const definition = VIEWS.find((item) => item.id === document.view) ?? VIEWS[0];
             const selected = document.id === activeDocument;
-            const title = document.param && document.view === "explorer"
-              ? `Node ${document.param.slice(0, 8)}`
-              : definition.title;
+            const title = document.param === "held" && document.view === "explorer"
+              ? "Held tasks"
+              : document.param && document.view === "explorer"
+                ? `Node ${document.param.slice(0, 8)}`
+                : definition.title;
             return (
               <div
                 key={document.id}
@@ -1120,12 +1151,19 @@ export function App() {
         <main className={layout}>
           {view === "overview" && <OverviewView />}
           {view === "explorer" && <ExplorerView selected={route.param} />}
-          {view === "graph" && <GraphView seed={route.param} />}
+          {(view === "graph" || graphOpened) && (
+            <div className="persistent-graph" hidden={view !== "graph"}>
+              <GraphView seed={graphSeed} />
+            </div>
+          )}
           {(view === "scripts" || scriptsOpened) && (
             <div className="persistent-scripts" hidden={view !== "scripts"}>
               <ScriptsView />
             </div>
           )}
+          {view === "facts" && <FactsView selected={route.param} />}
+          {view === "hyperedges" && <HyperedgesView selected={route.param} />}
+          {view === "engrams" && <HyperedgesView selected={route.param} engrams />}
           {view === "search" && <SearchView />}
           {view === "memory" && <MemoryView />}
           {view === "palace" && <PalaceView />}

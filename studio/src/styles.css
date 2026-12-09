@@ -2883,6 +2883,25 @@ dl.facts dd {
   min-height: 0;
 }
 
+.persistent-graph {
+  height: 100%;
+  min-height: 0;
+}
+
+.persistent-graph[hidden],
+.persistent-scripts[hidden] {
+  display: none;
+}
+
+.held-badge {
+  margin-left: 6px;
+}
+
+.graph-limit {
+  width: auto;
+  flex: none;
+}
+
 .schema {
   width: 240px;
   flex: none;

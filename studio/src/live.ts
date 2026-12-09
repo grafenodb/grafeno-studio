@@ -240,6 +240,16 @@ export class WalkPlayer {
     }
   }
 
+  /** Drops the steps still to play of the walks `which` picks (by agent or source). */
+  drop(which: (lane: { who?: string; source: string }) => boolean): void {
+    for (const [key, lane] of this.lanes) {
+      if (which({ who: lane.who, source: key.split("#")[0] })) {
+        lane.steps.length = 0;
+        this.lanes.delete(key);
+      }
+    }
+  }
+
   /** Whether anything still moves or glows: when not, nothing needs drawing. */
   busy(now: number): boolean {
     if (this.flights.length > 0) return true;

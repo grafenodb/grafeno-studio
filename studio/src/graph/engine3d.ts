@@ -4,7 +4,7 @@
 // own until touched. It takes the same data, selection and live traversal
 // as the flat engine, so the view can swap one for the other.
 
-import { drawEngram, drawHyperedge, type EdgeInput, type Events, type Insets, type NodeInput, type Palette, type Target, type WalkToken } from "./engine.ts";
+import { drawEngram, drawHeld, drawHyperedge, type EdgeInput, type Events, type Insets, type NodeInput, type Palette, type Target, type WalkToken } from "./engine.ts";
 
 export interface Vec3 {
   x: number;
@@ -769,6 +769,7 @@ export class Graph3DEngine {
           ctx.arc(p.x, p.y, r + 3, 0, Math.PI * 2);
           ctx.stroke();
         }
+        if (node.held) drawHeld(ctx, p.x, p.y, r, node.held, 1, dimmed);
       }
       if (selected || node.id === this.hover) {
         ctx.globalAlpha = 1;

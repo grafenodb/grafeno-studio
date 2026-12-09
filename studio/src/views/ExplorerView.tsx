@@ -5,11 +5,21 @@ import { NodeDetail } from "../components/NodeDetail.tsx";
 import { useStudio } from "../context.ts";
 import { Icon } from "../icons.tsx";
 import { Empty, useNodeSearch, useTask } from "../ui.tsx";
+import { HELD_TASKS, holderOf } from "../graph/engram.ts";
+
+/** `#/explorer/held`: the tasks agents hold, rather than a node. */
+const HELD = "held";
 
 const PAGE = 50;
 
-export function ExplorerView({ selected }: { selected?: string }) {
+export function ExplorerView({ selected: param }: { selected?: string }) {
   const { client, namespace, schema, revision, changed, newNode, confirm, toast, supports } = useStudio();
+  const selected = param === HELD ? undefined : param;
+  // Only the tasks agents hold (reserved or in progress), with who holds each.
+  const [heldOnly, setHeldOnly] = useState(param === HELD);
+  useEffect(() => {
+    if (param === HELD) setHeldOnly(true);
+  }, [param]);
   const [label, setLabel] = useState<string | undefined>(undefined);
   const [nodes, setNodes] = useState<Node[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -22,6 +32,13 @@ export function ExplorerView({ selected }: { selected?: string }) {
   const loadPage = useCallback(
     async (after?: string) => {
       try {
+        if (heldOnly) {
+          const result = await client.namespace(namespace).query(HELD_TASKS);
+          setNodes((result.rows as [Node][]).map((row) => row[0]).filter((node) => node && holderOf(node)));
+          setNext(null);
+          setError(null);
+          return;
+        }
         const page = await client.namespace(namespace).listNodes({ label, after, limit: PAGE });
         setNodes((current) => (after ? [...current, ...page.items] : page.items));
         setNext(page.next);
@@ -30,7 +47,7 @@ export function ExplorerView({ selected }: { selected?: string }) {
         setError(describeError(problem));
       }
     },
-    [client, namespace, label],
+    [client, namespace, label, heldOnly],
   );
 
   useEffect(() => {
@@ -38,7 +55,7 @@ export function ExplorerView({ selected }: { selected?: string }) {
   }, [loadPage, revision]);
 
   const searching_ = filter.trim().length > 0;
-  const shown = searching_ ? results.filter((node) => !label || node.labels.includes(label)) : nodes;
+  const shown = searching_ ? results.filter((node) => (!label || node.labels.includes(label)) && (!heldOnly || holderOf(node))) : nodes;
   const total = Object.values(schema.labels).reduce((sum, count) => sum + count, 0);
 
   const toggle = (id: string) =>
@@ -107,13 +124,22 @@ export function ExplorerView({ selected }: { selected?: string }) {
           </button>
         </div>
         <div className="chips scroll">
-          <button className={label === undefined ? "chip active" : "chip"} onClick={() => setLabel(undefined)}>
+          <button className={label === undefined && !heldOnly ? "chip active" : "chip"} onClick={() => { setLabel(undefined); setHeldOnly(false); }}>
             All <span className="faint">{total}</span>
           </button>
+          {schema.labels.Task !== undefined && (
+            <button
+              className={heldOnly ? "chip active" : "chip"}
+              onClick={() => setHeldOnly((value) => !value)}
+              title="Tasks an agent holds now (reserved or in progress)"
+            >
+              <Icon name="pin" size={12} /> Held tasks
+            </button>
+          )}
           {Object.entries(schema.labels)
             .sort((a, b) => b[1] - a[1])
             .map(([name, count]) => (
-              <button key={name} className={label === name ? "chip active" : "chip"} onClick={() => setLabel(label === name ? undefined : name)}>
+              <button key={name} className={label === name ? "chip active" : "chip"} onClick={() => { setHeldOnly(false); setLabel(label === name ? undefined : name); }}>
                 <span className="dot" style={{ background: labelColor(name) }} />
                 {name} <span className="faint">{count}</span>
               </button>
@@ -153,6 +179,11 @@ export function ExplorerView({ selected }: { selected?: string }) {
                 <span className="node-name">{displayName(node)}</span>
                 <span className="faint small">
                   {node.labels.join(" · ")} · <span className="mono">{node.id.slice(-8)}</span>
+                  {holderOf(node) && (
+                    <span className="badge held-badge" title="An agent holds this task">
+                      held by {holderOf(node)}
+                    </span>
+                  )}
                 </span>
               </span>
             </div>

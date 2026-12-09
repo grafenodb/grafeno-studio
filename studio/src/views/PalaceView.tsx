@@ -49,7 +49,10 @@ interface PalaceMap {
 }
 
 interface Hop {
-  edge: string;
+  /** Absent when the step went through an engram. */
+  edge?: string;
+  /** The engram followed (label `engram`). */
+  engram?: string;
   label: string;
   forward: boolean;
   node: string;
@@ -89,6 +92,27 @@ interface Entered {
   tokens_estimated?: boolean;
   left_out: number;
   checkpoint?: { task: string; summary: string; next?: string[] } | null;
+  /** Packed with the room's memories, in the same budget; absent when none. */
+  decisions?: { id: string; name: string }[];
+  experiences?: { engram: string; task?: string; strength: number; members: string[]; checkpoint?: string }[];
+  associated?: { id: string; name: string }[];
+  hint?: string;
+}
+
+interface Bridge {
+  here: string;
+  here_name: string;
+  there: string;
+  there_name: string;
+  engram: string;
+  strength: number;
+}
+
+/** `palace_associate`: the rooms a room's memories were used with. */
+interface Associations {
+  room: string;
+  rooms: { room: string; name: string; palace?: string; strength: number; door: boolean; bridges: Bridge[] }[];
+  unplaced?: Bridge[];
   hint?: string;
 }
 
@@ -143,7 +167,7 @@ interface Routes {
   hint?: string;
 }
 
-type Tab = "enter" | "map" | "reflect";
+type Tab = "enter" | "map" | "reflect" | "associated";
 
 function MemoryLink({ id, name }: { id: string; name: string }) {
   return (
@@ -158,8 +182,8 @@ function Way({ hops }: { hops?: Hop[] }) {
   return (
     <span className="muted small mono">
       {hops.map((hop, index) => (
-        <span key={`${hop.edge}-${index}`}>
-          {hop.forward ? ` -${hop.label}→ ` : ` ←${hop.label}- `}
+        <span key={`${hop.edge ?? hop.engram}-${index}`}>
+          {hop.engram ? " ~used with~ " : hop.forward ? ` -${hop.label}→ ` : ` ←${hop.label}- `}
           {hop.name}
         </span>
       ))}
@@ -191,7 +215,9 @@ function Section({ title, items, total }: { title: string; items?: Item[]; total
  * proposals to arrange a palace better. Nothing here writes.
  */
 export function PalaceView() {
-  const { client, namespace } = useStudio();
+  const { client, namespace, supports } = useStudio();
+  // Engrams (groups of memories used together) came with engine 0.10.0.
+  const engrams = supports("engrams");
   const graph = useMemo(() => client.namespace(namespace), [client, namespace]);
   const [palaces, setPalaces] = useState<PalaceMap[] | null>(null);
   const [roomId, setRoomId] = useState<string | null>(null);
@@ -199,7 +225,9 @@ export function PalaceView() {
   const [entered, setEntered] = useState<Entered | null>(null);
   const [roomMap, setRoomMap] = useState<RoomMap | null>(null);
   const [reflection, setReflection] = useState<Reflection | null>(null);
+  const [associations, setAssociations] = useState<Associations | null>(null);
   const [topic, setTopic] = useState("");
+  const [followEngrams, setFollowEngrams] = useState(false);
   const [walk, setWalk] = useState<Walk | null>(null);
   const [from, setFrom] = useState("");
   const [steps, setSteps] = useState("");
@@ -239,10 +267,12 @@ export function PalaceView() {
     setEntered(null);
     setRoomMap(null);
     setReflection(null);
+    setAssociations(null);
     void run(async () => {
       if (tab === "enter") setEntered(await graph.tool<Entered>("palace_enter", { room: roomId }));
       if (tab === "map") setRoomMap((await graph.tool<{ room: RoomMap }>("palace_map", { room: roomId })).room);
       if (tab === "reflect") setReflection(await graph.tool<Reflection>("palace_reflect", { room: roomId }));
+      if (tab === "associated") setAssociations(await graph.tool<Associations>("palace_associate", { room: roomId }));
     });
   }, [graph, roomId, tab, run]);
 
@@ -316,9 +346,9 @@ export function PalaceView() {
                   {room.topic && <span className="muted small"> · {room.topic}</span>}
                 </h2>
                 <div className="segmented">
-                  {(["enter", "map", "reflect"] as Tab[]).map((item) => (
+                  {(["enter", "map", "reflect", ...(engrams ? ["associated"] : [])] as Tab[]).map((item) => (
                     <button key={item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>
-                      {item === "enter" ? "Enter" : item === "map" ? "Loci" : "Reflect"}
+                      {item === "enter" ? "Enter" : item === "map" ? "Loci" : item === "reflect" ? "Reflect" : "Used with"}
                     </button>
                   ))}
                 </div>
@@ -350,6 +380,77 @@ export function PalaceView() {
                   ) : (
                     <div className="muted small">No checkpoint about this room.</div>
                   )}
+                  {entered.decisions?.length ? (
+                    <div className="small">
+                      <strong>Decisions:</strong>{" "}
+                      {entered.decisions.map((item, index) => (
+                        <span key={item.id}>
+                          {index > 0 && ", "}
+                          <MemoryLink id={item.id} name={item.name} />
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                  {entered.experiences?.map((experience) => (
+                    <div key={experience.engram} className="small">
+                      <strong>Experience{experience.task ? ` “${experience.task}”` : ""}:</strong>{" "}
+                      <span className="muted">
+                        {experience.members.length} memories used together, strength {experience.strength.toFixed(2)}
+                      </span>
+                    </div>
+                  ))}
+                  {entered.associated?.length ? (
+                    <div className="small">
+                      <strong>Used with, from elsewhere:</strong>{" "}
+                      {entered.associated.map((item, index) => (
+                        <span key={item.id}>
+                          {index > 0 && ", "}
+                          <MemoryLink id={item.id} name={item.name} />
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+
+              {tab === "associated" && associations && (
+                <div className="stack">
+                  <p className="muted small" style={{ margin: 0 }}>
+                    The rooms whose memories were used together with this room's (engrams), strongest first, and the memories
+                    that bridge them.
+                  </p>
+                  {associations.rooms.length === 0 && !associations.unplaced?.length && (
+                    <div className="muted small">{associations.hint ?? "No engram leads out of this room yet."}</div>
+                  )}
+                  {associations.rooms.map((other) => (
+                    <div key={other.room} className="stack" style={{ gap: 2 }}>
+                      <div className="small">
+                        <a href="#/palace" onClick={(event) => { event.preventDefault(); setRoomId(other.room); }}>
+                          <strong>{other.name}</strong>
+                        </a>{" "}
+                        <span className="muted">
+                          strength {other.strength.toFixed(2)}
+                          {other.door ? " · a door joins them" : " · no door"}
+                        </span>
+                      </div>
+                      {other.bridges.map((bridge) => (
+                        <div key={`${bridge.here}-${bridge.there}`} className="small muted">
+                          <MemoryLink id={bridge.here} name={bridge.here_name} /> ~ <MemoryLink id={bridge.there} name={bridge.there_name} />
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                  {associations.unplaced?.length ? (
+                    <div className="stack" style={{ gap: 2 }}>
+                      <h3 style={{ margin: 0 }}>Used with, anchored nowhere</h3>
+                      {associations.unplaced.map((bridge) => (
+                        <div key={bridge.there} className="small">
+                          <MemoryLink id={bridge.there} name={bridge.there_name} />{" "}
+                          <span className="muted">with {bridge.here_name}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
               )}
 
@@ -424,7 +525,7 @@ export function PalaceView() {
                   <div className="muted small">{reflection.limits.notes.join(" ")}</div>
                 </div>
               )}
-              {busy && !entered && !roomMap && !reflection && <div className="muted small">Loading…</div>}
+              {busy && !entered && !roomMap && !reflection && !associations && <div className="muted small">Loading…</div>}
             </>
           ) : (
             <div className="muted small">Choose a room.</div>
@@ -443,10 +544,18 @@ export function PalaceView() {
           onSubmit={(event) => {
             event.preventDefault();
             if (!topic.trim()) return;
-            void run(async () => setWalk(await graph.tool<Walk>("palace_walk", { topic, order: "relevance" })));
+            void run(async () =>
+              setWalk(await graph.tool<Walk>("palace_walk", { topic, order: "relevance", ...(engrams && followEngrams ? { engrams: true } : {}) })),
+            );
           }}
         >
           <input value={topic} onChange={(event) => setTopic(event.target.value)} placeholder="A topic, in its words" style={{ flex: 1 }} />
+          {engrams && (
+            <label className="small row" style={{ gap: 4 }} title="Also follow memories used together (engrams), one step each">
+              <input type="checkbox" checked={followEngrams} onChange={(event) => setFollowEngrams(event.target.checked)} />
+              Engrams
+            </label>
+          )}
           <button type="submit" disabled={busy || !topic.trim()}>Walk</button>
         </form>
         {walk && walk.memories.length === 0 && <div className="muted small">{walk.hint ?? "Nothing found."}</div>}
@@ -513,6 +622,7 @@ export function PalaceView() {
             <div key={index} className="small">
               <strong>{proposal.kind.replaceAll("_", " ")}</strong>
               {proposal.name ? `: ${proposal.name}` : ""}
+              {Array.isArray(proposal.names) ? `: ${(proposal.names as string[]).join(" ↔ ")}` : ""}
               {proposal.room_name ? ` in ${proposal.room_name}` : ""}
               {typeof proposal.text === "string" ? ` — ${proposal.text}` : ""}
               <span className="muted"> · {proposal.how}</span>

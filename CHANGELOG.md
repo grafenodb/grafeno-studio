@@ -13,6 +13,14 @@ and hides what an engine lacks.
 
 ## Unreleased
 
+- **Added**: in Palaces, on engines with `engrams` (0.10.0): a **Used
+  with** tab for a room (the rooms its memories were used together with,
+  strongest first, the memories that bridge them, whether a door joins
+  them, and the members anchored nowhere); an **Engrams** switch on Walk
+  (memories used together are one step each, shown as `~used with~`);
+  and, under Enter, the decisions, experiences and memories from
+  elsewhere the engine packed with the room. Review shows the door it
+  proposes between rooms used together.
 - **Added**: a **3D** view of the graph, beside the flat one (the 2D/3D
   switch in the Graph view's controls, remembered between visits). Nodes
   are lit spheres and nearer things are drawn larger and brighter; drag to

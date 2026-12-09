@@ -49,6 +49,20 @@ type Analysis = { values: Map<string, number>; groups: number; max: number };
 type Menu = { x: number; y: number; target: Target; nodes: string[] };
 
 const CLUSTER = "cluster:";
+/** The label of an engram: a hyperedge joining memories used together. */
+const ENGRAM = "Engram";
+
+/** Strength an engram loses by half when unused this long (the engine's default). */
+const ENGRAM_HALF_LIFE_MS = 90 * 86_400_000;
+
+/** An engram's strength now: its strength at its last activation, faded since. */
+function engramStrength(hyperedge: HyperEdge, now: number): number {
+  const strength = typeof hyperedge.props.strength === "number" ? hyperedge.props.strength : 0.5;
+  const last = typeof hyperedge.props.last_activation === "string" ? Date.parse(hyperedge.props.last_activation) : NaN;
+  const age = Number.isFinite(last) ? Math.max(0, now - last) : 0;
+  return Math.max(0, Math.min(1, strength * 0.5 ** (age / ENGRAM_HALF_LIFE_MS)));
+}
+
 /** Hyperedges read for the nodes drawn, at most. */
 const MAX_HYPEREDGES = 500;
 
@@ -141,6 +155,8 @@ export function GraphView({ seed }: { seed?: string }) {
   const [showMap, setShowMap] = useState(true);
   const [hyperedges, setHyperedges] = useState(new Map<string, HyperEdge>());
   const [showHyperedges, setShowHyperedges] = useState(true);
+  // Engrams (hyperedges labeled `Engram`) can be hidden apart from the rest.
+  const [showEngrams, setShowEngrams] = useState(true);
   const hyperedgesOn = supports("hyperedges") && showHyperedges;
   const { busy, run } = useTask();
   const theme = useThemeVersion();
@@ -404,11 +420,22 @@ export function GraphView({ seed }: { seed?: string }) {
     // Each hyperedge with two visible participants or more: a small node,
     // and a line to each, named by its role.
     for (const hyperedge of hyperedges.values()) {
+      const engram = hyperedge.label === ENGRAM;
+      if (engram && !showEngrams) continue;
       const ends = hyperedge.participants
         .map((participant) => ({ participant, place: nodes.has(participant.node) ? placeOf(participant.node) : null }))
         .filter((end): end is { participant: (typeof hyperedge.participants)[number]; place: string } => end.place !== null);
       if (new Set(ends.map((end) => end.place)).size < 2) continue;
       const id = `${HYPER}${hyperedge.id}`;
+      if (engram) {
+        const strength = engramStrength(hyperedge, now / 1000);
+        const reason = typeof hyperedge.props.reason === "string" ? ` · ${hyperedge.props.reason}` : "";
+        out.push({ id, name: `engram ${strength.toFixed(2)}${reason}`, color: cssVar("--engram"), size: 5 + 5 * strength, shape: "engram", strength });
+        for (const place of new Set(ends.map((end) => end.place))) {
+          links.push({ id: hyperLink(hyperedge.id, place), from: id, to: place, label: "used together", engram: strength });
+        }
+        continue;
+      }
       out.push({ id, name: hyperedge.label, color: cssVar("--warning"), size: 7, shape: "hyper" });
       // One line to each place, named by the roles played there.
       const roles = new Map<string, string[]>();
@@ -419,7 +446,7 @@ export function GraphView({ seed }: { seed?: string }) {
     }
     return { nodes: out, edges: links };
     // The theme changes the series colors, read from CSS.
-  }, [nodes, edges, hyperedges, hidden, collapsed, groups, scores, expanded, labelFilter, edgeFilter, theme]);
+  }, [nodes, edges, hyperedges, hidden, collapsed, groups, scores, expanded, labelFilter, edgeFilter, theme, showEngrams]);
 
   latestDrawn.current = drawn;
   latestSelection.current = { nodes: selected, edge: selectedEdge };
@@ -437,13 +464,15 @@ export function GraphView({ seed }: { seed?: string }) {
       const nodesMissing = ids.filter((id) => !known.current.nodes.has(id)).slice(0, 300);
       const edgesMissing = edgeIds.filter((id) => !known.current.edges.has(id)).slice(0, 300);
       // Hyperedges are read one by one (quietly: this view is watching).
-      const hyperMissing = hyperIds.filter((id) => !known.current.hyperedges.has(id)).slice(0, 50);
+      // An engram a walk touched may have been strengthened (or pruned): read it again.
+      const touchedEngrams = hyperIds.filter((id) => known.current.hyperedges.get(id)?.label === ENGRAM);
+      const hyperMissing = [...hyperIds.filter((id) => !known.current.hyperedges.has(id)), ...touchedEngrams].slice(0, 50);
       let grew = false;
       if (hyperMissing.length > 0) {
         const graph = client.namespace(namespace);
         const found = await Promise.all(hyperMissing.map((id) => graph.getHyperedge(id).catch(() => null)));
         for (const hyperedge of found) {
-          if (hyperedge && !known.current.hyperedges.has(hyperedge.id)) {
+          if (hyperedge && (!known.current.hyperedges.has(hyperedge.id) || hyperedge.label === ENGRAM)) {
             liveHyperedges.current.set(hyperedge.id, hyperedge);
             grew = true;
           }
@@ -994,6 +1023,10 @@ export function GraphView({ seed }: { seed?: string }) {
             <label className="row small nowrap" title="Draw each hyperedge as a small node joined to its participants">
               <input type="checkbox" checked={showHyperedges} onChange={(event) => setShowHyperedges(event.target.checked)} />
               Hyperedges
+            </label>
+            <label className="row small nowrap" title="Draw engrams (groups of memories used together) as rings, brighter the stronger they are">
+              <input type="checkbox" checked={showEngrams} onChange={(event) => setShowEngrams(event.target.checked)} disabled={!showHyperedges} />
+              Engrams
             </label>
             <div className="graph-filter-anchor" ref={hyperBox}>
               <button className={hyperOpen ? "graph-filter-button active" : "graph-filter-button"} onClick={() => setHyperOpen((value) => !value)} aria-expanded={hyperOpen} title="Find a hyperedge and draw it with its participants">

@@ -18,8 +18,14 @@ export interface NodeInput {
   ring?: boolean;
   /** A collapsed group of nodes, drawn with its count. */
   count?: number;
-  /** `hyper`: a hyperedge (a fact relating several nodes), drawn as a diamond, not a node. */
-  shape?: "node" | "hyper";
+  /**
+   * `hyper`: a hyperedge (a fact relating several nodes), drawn as a diamond,
+   * not a node. `engram`: a group of memories used together, drawn as rings
+   * whose brightness is its strength.
+   */
+  shape?: "node" | "hyper" | "engram";
+  /** An engram's strength now, 0 to 1. */
+  strength?: number;
 }
 
 export interface EdgeInput {
@@ -31,6 +37,8 @@ export interface EdgeInput {
   ended?: boolean;
   /** A line from a hyperedge to one of its participants: dotted, with no arrow. */
   member?: boolean;
+  /** A line from an engram to a member: solid, as strong as the engram (0 to 1). */
+  engram?: number;
 }
 
 export interface GraphNode extends NodeInput {
@@ -129,6 +137,51 @@ export function diamond(ctx: CanvasRenderingContext2D, x: number, y: number, rad
  * A hyperedge: a diamond with a dashed rim and a cross inside, with
  * `ring` (0–1) for how lit it is (selected or focused).
  */
+/**
+ * Draws an engram: a core and rings around it, brighter and wider the
+ * stronger it is, so strong groups of memories stand out and fading ones fade.
+ */
+export function drawEngram(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  color: string,
+  panel: string,
+  k: number,
+  strength: number,
+  lit: number,
+  dimmed: boolean,
+): void {
+  const s = Math.max(0, Math.min(1, strength));
+  ctx.save();
+  ctx.globalAlpha = dimmed ? 0.04 : 0.08 + 0.22 * s + 0.12 * lit;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, radius * (1.6 + 1.2 * s), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = dimmed ? 0.2 : 0.98;
+  ctx.fillStyle = panel;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = dimmed ? 0.25 : 0.45 + 0.55 * s;
+  ctx.lineWidth = (1.2 + lit + 1.2 * s) / k;
+  ctx.stroke();
+  ctx.globalAlpha = dimmed ? 0.15 : 0.25 + 0.35 * s;
+  ctx.lineWidth = 1 / k;
+  ctx.beginPath();
+  ctx.arc(x, y, radius * 1.45, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = dimmed ? 0.2 : 0.4 + 0.6 * s;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, Math.max(1.6 / k, radius * (0.25 + 0.25 * s)), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 export function drawHyperedge(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -298,7 +351,7 @@ export class GraphEngine {
       const source = known.get(input.from);
       const target = known.get(input.to);
       if (!source || !target || !wanted.has(input.from) || !wanted.has(input.to)) continue;
-      const edge: GraphEdge = { id: input.id, label: input.label, ended: input.ended, member: input.member, source, target, bend: 0 };
+      const edge: GraphEdge = { id: input.id, label: input.label, ended: input.ended, member: input.member, engram: input.engram, source, target, bend: 0 };
       this.edges.push(edge);
       this.edgeById.set(edge.id, edge);
       if (!this.incident.has(source.id)) this.incident.set(source.id, []);
@@ -983,6 +1036,16 @@ export class GraphEngine {
       ctx.strokeStyle = highlighted ? palette.accent : palette.muted;
       ctx.fillStyle = ctx.strokeStyle;
       ctx.lineWidth = highlighted ? width * 1.9 : width;
+      if (edge.engram !== undefined) {
+        // An engram's line to a member: soft and solid, as strong as the engram.
+        ctx.strokeStyle = highlighted ? palette.accent : edge.source.color;
+        ctx.globalAlpha = dimmed ? 0.08 : highlighted ? 1 : 0.25 + 0.6 * edge.engram;
+        ctx.lineWidth = (highlighted ? 1.9 : 1) * width * (0.8 + 2.2 * edge.engram);
+        ctx.lineCap = "round";
+        this.drawEdge(edge, false);
+        ctx.lineCap = "butt";
+        continue;
+      }
       if (edge.member) {
         // A hyperedge's line to a participant: dotted, in the hyperedge's color.
         ctx.strokeStyle = highlighted ? palette.accent : edge.source.color;
@@ -1006,6 +1069,17 @@ export class GraphEngine {
       const dimmed = !!lit && !lit.has(node.id);
       const selected = this.selected.has(node.id);
       const active = node.id === focus || selected;
+      if (node.shape === "engram") {
+        drawEngram(ctx, nx, ny, r, node.color, palette.panel, k, node.strength ?? 0.5, active ? 1 : 0, dimmed);
+        if (selected) {
+          ctx.lineWidth = 2.2 / k;
+          ctx.strokeStyle = palette.accent;
+          ctx.beginPath();
+          ctx.arc(nx, ny, r * 1.5 + 6 / k, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        continue;
+      }
       if (node.shape === "hyper") {
         drawHyperedge(ctx, nx, ny, r, node.color, palette.panel, k, active ? 1 : 0, dimmed);
         if (selected) {
@@ -1227,7 +1301,12 @@ export class GraphEngine {
     ctx.translate(x, y);
     ctx.scale(k, k);
     for (const node of this.nodes) {
-      if (node.shape !== "hyper" || node.x === undefined || node.y === undefined) continue;
+      if (node.x === undefined || node.y === undefined) continue;
+      if (node.shape === "engram") {
+        drawEngram(ctx, node.x, node.y, node.size, node.color, palette.panel, k, node.strength ?? 0.5, this.selected.has(node.id) ? 1 : 0, !!lit && !lit.has(node.id));
+        continue;
+      }
+      if (node.shape !== "hyper") continue;
       drawHyperedge(ctx, node.x, node.y, node.size, node.color, palette.panel, k, this.selected.has(node.id) ? 1 : 0, !!lit && !lit.has(node.id));
     }
     ctx.restore();

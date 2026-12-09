@@ -13,6 +13,13 @@ and hides what an engine lacks.
 
 ## Unreleased
 
+- **Added**: engrams in the Graph view: each is drawn as rings in its own
+  color, brighter and larger the stronger it is (its strength now, faded
+  since its last use), named by strength and reason, with solid lines to
+  its members as thick as it is strong; an **Engrams** switch hides them
+  apart from other hyperedges. With Live on, an engram a walk touches is
+  read again, so strengthening and pruning show as they happen. In 2D and
+  3D.
 - **Added**: in Palaces, on engines with `engrams` (0.10.0): a **Used
   with** tab for a room (the rooms its memories were used together with,
   strongest first, the memories that bridge them, whether a door joins

@@ -58,6 +58,7 @@
   --danger: #ff6b6b;
   --danger-soft: rgb(255 107 107 / 12%);
   --warning: #ffc04d;
+  --engram: #c792ff;
   --ok: #3ce39a;
   --code: rgb(0 0 0 / 35%);
   --shadow-sm: 0 1px 0 rgb(255 255 255 / 4%) inset;
@@ -292,6 +293,7 @@
   --danger: #d92d2d;
   --danger-soft: rgb(217 45 45 / 9%);
   --warning: #b86e00;
+  --engram: #7a3fd1;
   --ok: #0b8a55;
   --code: rgb(10 20 30 / 4%);
   --shadow-sm: 0 1px 2px rgb(10 20 30 / 6%);
@@ -348,6 +350,7 @@
     --danger: #d92d2d;
     --danger-soft: rgb(217 45 45 / 9%);
     --warning: #b86e00;
+    --engram: #7a3fd1;
     --ok: #0b8a55;
     --code: rgb(10 20 30 / 4%);
     --shadow-sm: 0 1px 2px rgb(10 20 30 / 6%);

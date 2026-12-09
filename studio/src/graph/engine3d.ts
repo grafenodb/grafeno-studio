@@ -4,7 +4,7 @@
 // own until touched. It takes the same data, selection and live traversal
 // as the flat engine, so the view can swap one for the other.
 
-import { drawHyperedge, type EdgeInput, type Events, type Insets, type NodeInput, type Palette, type Target, type WalkToken } from "./engine.ts";
+import { drawEngram, drawHyperedge, type EdgeInput, type Events, type Insets, type NodeInput, type Palette, type Target, type WalkToken } from "./engine.ts";
 
 export interface Vec3 {
   x: number;
@@ -171,6 +171,7 @@ interface Edge3 {
   label: string;
   ended?: boolean;
   member?: boolean;
+  engram?: number;
   source: Node3;
   target: Node3;
 }
@@ -255,7 +256,7 @@ export class Graph3DEngine {
       const source = known.get(input.from);
       const target = known.get(input.to);
       if (!source || !target) continue;
-      this.edges.push({ id: input.id, label: input.label, ended: input.ended, member: input.member, source, target });
+      this.edges.push({ id: input.id, label: input.label, ended: input.ended, member: input.member, engram: input.engram, source, target });
       this.links.push([index.get(source.id)!, index.get(target.id)!]);
       for (const [a, b] of [
         [source.id, target.id],
@@ -557,7 +558,7 @@ export class Graph3DEngine {
     for (const node of this.nodes) {
       const p = node.screen;
       if (!p) continue;
-      const r = Math.max(6, node.size * p.scale * (node.shape === "hyper" ? 1.45 : 1)) + 3;
+      const r = Math.max(6, node.size * p.scale * (node.shape === "hyper" || node.shape === "engram" ? 1.45 : 1)) + 3;
       if (Math.hypot(at.x - p.x, at.y - p.y) > r) continue;
       if (!best || p.depth < best.screen!.depth) best = node;
     }
@@ -666,14 +667,14 @@ export class Graph3DEngine {
       const dimmed = lit !== null && !highlighted;
       const depth = fog((a.depth + b.depth) / 2);
       ctx.globalAlpha = (dimmed ? 0.12 : highlighted ? 1 : 0.55) * depth + glow * 0.45;
-      ctx.strokeStyle = glow > 0 || highlighted ? palette.accent : edge.member ? edge.source.color : palette.faint;
-      ctx.lineWidth = Math.max(0.6, ((highlighted ? 1.8 : 1.1) + glow * 2.2) * Math.sqrt((a.scale + b.scale) / 2));
+      ctx.strokeStyle = glow > 0 || highlighted ? palette.accent : edge.member || edge.engram !== undefined ? edge.source.color : palette.faint;
+      ctx.lineWidth = Math.max(0.6, ((highlighted ? 1.8 : 1.1) + glow * 2.2 + 2 * (edge.engram ?? 0)) * Math.sqrt((a.scale + b.scale) / 2));
       ctx.setLineDash(edge.member ? [1.5, 4] : edge.ended ? [6, 4] : []);
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
-      if (!edge.member && (highlighted || glow > 0.2)) this.arrow(a, b, edge.target);
+      if (!edge.member && edge.engram === undefined && (highlighted || glow > 0.2)) this.arrow(a, b, edge.target);
     }
     ctx.setLineDash([]);
 
@@ -734,7 +735,12 @@ export class Graph3DEngine {
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
-      if (node.shape === "hyper") {
+      if (node.shape === "engram") {
+        ctx.save();
+        ctx.globalAlpha = dimmed ? 0.4 : Math.max(0.35, depth);
+        drawEngram(ctx, p.x, p.y, r, node.color, palette.panel, 1, node.strength ?? 0.5, selected ? 1 : glow, dimmed);
+        ctx.restore();
+      } else if (node.shape === "hyper") {
         ctx.save();
         ctx.globalAlpha = dimmed ? 0.4 : Math.max(0.35, depth);
         drawHyperedge(ctx, p.x, p.y, r, node.color, palette.panel, 1, selected ? 1 : glow, dimmed);
@@ -803,7 +809,7 @@ export class Graph3DEngine {
       const size = Math.round(Math.max(10, Math.min(14, 9 + r * 0.25)));
       ctx.font = `${important ? 600 : 400} ${size}px ${palette.font}`;
       const text = node.name.length > 40 ? `${node.name.slice(0, 39)}…` : node.name;
-      const top = p.y + r * (node.shape === "hyper" ? 1.45 : 1) + 5;
+      const top = p.y + r * (node.shape === "hyper" || node.shape === "engram" ? 1.45 : 1) + 5;
       const half = ctx.measureText(text).width / 2;
       const box = { x0: p.x - half - 2, y0: top - 1, x1: p.x + half + 2, y1: top + size + 2 };
       // Nearer labels are drawn first; a farther one that would cover them is left out.

@@ -11,8 +11,14 @@ Each version says which engines it works with. It speaks to engines only
 through their HTTP API, checks each one on connecting (`GET /v1/about`),
 and hides what an engine lacks.
 
-## Unreleased
+## 0.7.1 (2026-12-09)
 
+Watching agents at work: the whole graph, tasks they hold, a graph that
+stays drawn, and lists of facts, hyperedges and engrams.
+
+- **Works with**: Grafeno engines of HTTP API version 1, from engine 0.1.0,
+  as before. Held tasks need an engine with collaboration (0.10.0 and
+  later; goals, 0.10.1).
 - **Added**: a node limit beside **Show all** in the Graph view: 60, 200,
   500, 1,000 or 5,000 nodes, or **No limit** for every node, with the facts
   between them. The choice is kept.

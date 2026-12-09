@@ -11,8 +11,15 @@ Each version says which engines it works with. It speaks to engines only
 through their HTTP API, checks each one on connecting (`GET /v1/about`),
 and hides what an engine lacks.
 
-## Unreleased
+## 0.7.0 (2026-12-09)
 
+The engrams and the associative palace of engine 0.10.0, live traversal
+of reads and writes in the Graph view, a 3D view, and hyperedges as part
+of the graph.
+
+- **Works with**: Grafeno engines of HTTP API version 1, from engine 0.1.0,
+  as before. Engrams and the palace's associations need engine 0.10.0;
+  Live needs an engine with `live.traversal` (0.8.0 and later).
 - **Added**: engrams in the Graph view: each is drawn as rings in its own
   color, brighter and larger the stronger it is (its strength now, faded
   since its last use), named by strength and reason, with solid lines to
